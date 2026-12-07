@@ -436,10 +436,38 @@ class SubBudgetManager:
             translation_placeholders={"value": value},
         )
 
+    def card_root(self, card_id: str) -> str:
+        """Card whose bill also covers ``card_id`` (itself unless billed with another card)."""
+        other = self.cards[card_id].settle_with if card_id in self.cards else None
+        if other and other != card_id and other in self.cards:
+            return other
+        return card_id
+
+    def card_group(self, card_id: str) -> list[str]:
+        """All cards on the same bill as ``card_id`` (root first)."""
+        root = self.card_root(card_id)
+        return [root] + [cid for cid in self.cards if cid != root and self.card_root(cid) == root]
+
+    def card_has_balance(self, card_id: str | None) -> bool:
+        """True if bookings on this card stay on the card until the bill is booked."""
+        return card_id in self.cards and self.cards[self.card_root(card_id)].own_balance
+
     def effective_account(self, tx: Transaction) -> str | None:
-        """Account a booking belongs to (cards follow their current settlement account)."""
+        """Account a booking belongs to (cards follow their current settlement account).
+
+        Cards with their own balance keep their bookings: they reach the
+        account only through the monthly bill (a transfer account -> card).
+        """
         if tx.card_id in self.cards:
+            if self.card_has_balance(tx.card_id):
+                return None
             return self.cards[tx.card_id].account_id
+        return tx.account_id
+
+    def booking_account(self, tx: Transaction) -> str | None:
+        """Account a booking is shown under for bank filters (cards: their settlement account)."""
+        if tx.card_id in self.cards:
+            return self.cards[self.card_root(tx.card_id)].account_id
         return tx.account_id
 
     def balance(self, account_id: str) -> float:
@@ -449,11 +477,32 @@ class SubBudgetManager:
         )
         return round(total, 2)
 
+    def card_balance(self, card_id: str, day: date | None = None) -> float:
+        """Balance of a card with its own balance (negative = still to pay).
+
+        Covers every card on the same bill; ``day`` limits it to bookings up to that day.
+        """
+        group = set(self.card_group(card_id))
+        return round(
+            sum(
+                t.signed for t in self.transactions
+                if t.card_id in group and (day is None or t.date <= day)
+            ),
+            2,
+        )
+
     def balances_by_currency(self, bank_id: str | None = None) -> dict[str, float]:
         result = {cur: 0.0 for cur in (CURRENCY_CHF, CURRENCY_THB)}
         for acc in self.accounts.values():
             if bank_id is None or acc.bank_id == bank_id:
                 result[acc.currency] = round(result[acc.currency] + self.balance(acc.id), 2)
+        # Open card bills are debts of the bank where the card is settled.
+        for cid, card in self.cards.items():
+            if not card.own_balance or self.card_root(cid) != cid or card.account_id not in self.accounts:
+                continue
+            acc = self.accounts[card.account_id]
+            if bank_id is None or acc.bank_id == bank_id:
+                result[acc.currency] = round(result[acc.currency] + self.card_balance(cid), 2)
         return result
 
     def net_worth(self, currency: str, bank_id: str | None = None) -> float | None:
@@ -480,7 +529,8 @@ class SubBudgetManager:
                 continue
             if card_id is not None and t.card_id != card_id:
                 continue
-            if bank_id is not None and (acc not in self.accounts or self.accounts[acc].bank_id != bank_id):
+            bank_acc = self.booking_account(t)
+            if bank_id is not None and (bank_acc not in self.accounts or self.accounts[bank_acc].bank_id != bank_id):
                 continue
             result.append(t)
         return sorted(result, key=lambda t: (t.date, t.id), reverse=True)
@@ -613,6 +663,98 @@ class SubBudgetManager:
         await self._async_save()
         self.signal()
         return out, inc
+
+    def card_settlement_preview(self, card_id: str, bill: float | None, day: date | None = None) -> dict[str, Any]:
+        """What booking a card bill of ``bill`` would do (shown before it is booked)."""
+        root = self.card_root(card_id)
+        card = self.cards[root]
+        day = day or self.today()
+        recorded = round(-self.card_balance(root, day), 2)
+        info: dict[str, Any] = {
+            "card_id": root,
+            "card": card.name,
+            "cards": [self.cards[c].name for c in self.card_group(root)],
+            "account_id": card.account_id,
+            "account": self.source_label(card.account_id),
+            "currency": self.source_currency(root),
+            "date": day.isoformat(),
+            "recorded": recorded,
+            "bill": None if bill is None else round(bill, 2),
+            "difference": None,
+            "stays_open": None,
+        }
+        if bill is not None:
+            diff = round(bill - recorded, 2)
+            info["difference"] = diff
+            # Bill smaller than recorded: the rest is booked after the cut-off and stays open.
+            info["stays_open"] = round(-diff, 2) if diff < 0 else 0.0
+        return info
+
+    async def async_settle_card(
+        self,
+        card_id: str,
+        bill: float,
+        day: date | None = None,
+        book_difference: bool = True,
+        description: str = "",
+    ) -> dict[str, Any]:
+        """Book the monthly card bill: settlement account pays the card.
+
+        - The bill is a transfer account -> card (not an expense, the purchases
+          were already booked one by one).
+        - If the bill is higher than what was recorded on the card, the
+          difference is booked as an expense on the card (purchases or fees
+          that were not entered), so budget and balances match the bank.
+        - If it is lower, the rest stays open on the card for the next bill.
+        """
+        root = self.card_root(card_id)
+        card = self.cards[root]
+        if not card.own_balance:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="card_without_balance",
+                translation_placeholders={"card": card.name},
+            )
+        if card.account_id not in self.accounts:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="unknown_source",
+                translation_placeholders={"value": card.account_id},
+            )
+        day = day or self.today()
+        info = self.card_settlement_preview(root, bill, day)
+        currency = info["currency"]
+        diff_tx = None
+        if book_difference and info["difference"] > 0:
+            diff_tx = Transaction(
+                id=ulid_now(), date=day, amount=info["difference"], currency=currency,
+                entry_type=TYPE_EXPENSE, account_id=card.account_id, card_id=root, category="other",
+                description=f"{card.name}: Differenz zur Abrechnung (nicht erfasst)",
+            )
+            self.transactions.append(diff_tx)
+        transfer_id = ulid_now()
+        text = description or f"{card.name}: Abrechnung {day.strftime('%d.%m.%Y')}"
+        out = Transaction(
+            id=ulid_now(), date=day, amount=round(bill, 2), currency=currency,
+            entry_type=TYPE_EXPENSE, account_id=card.account_id, category="transfer",
+            description=text, transfer_id=transfer_id,
+        )
+        inc = Transaction(
+            id=ulid_now(), date=day, amount=round(bill, 2), currency=currency,
+            entry_type=TYPE_INCOME, account_id=card.account_id, card_id=root, category="transfer",
+            description=text, transfer_id=transfer_id,
+        )
+        self.transactions.extend([out, inc])
+        await self._async_save()
+        self.signal()
+        info.update(
+            transfer_id=transfer_id,
+            transaction_id=out.id,
+            difference_booked=diff_tx.amount if diff_tx else 0.0,
+            difference_transaction_id=diff_tx.id if diff_tx else None,
+            open_after=round(-self.card_balance(root), 2),
+        )
+        return info
 
     async def async_set_balance(self, account_id: str, balance: float, day: date | None = None) -> Transaction | None:
         """Book a correction so the account shows ``balance``."""
@@ -1468,6 +1610,40 @@ class SubBudgetManager:
             f" ({info['via']}, {tx.date.strftime('%d.%m.%Y')})"
         )
         return tx
+
+    def draft_bill(self, card_id: str) -> float | None:
+        """Bill amount typed into the dashboard form for this card (or a card on the same bill)."""
+        source = self.draft.get("source")
+        if source in self.cards and self.card_root(source) == self.card_root(card_id) and self.draft.get("amount"):
+            return float(self.draft["amount"])
+        return None
+
+    async def async_submit_settlement(self) -> dict[str, Any]:
+        """Book the card bill from the dashboard form (Konto / Karte = card, Betrag = bill)."""
+        source = self.draft.get("source")
+        if source not in self.cards:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="not_a_card",
+                translation_placeholders={"value": self.source_label(source) or "–"},
+            )
+        self._require_draft("amount")
+        info = await self.async_settle_card(source, float(self.draft["amount"]), self.draft.get("date"))
+        for key in ("amount", "description", "date", "edit"):
+            self.draft.pop(key, None)
+        cur = info["currency"]
+        text = (
+            f"Kartenabrechnung {info['card']}: Rechnung {fmt_money(info['bill'])} {cur},"
+            f" erfasst {fmt_money(info['recorded'])} {cur}"
+        )
+        if info["difference_booked"]:
+            text += f", Differenz {fmt_money(info['difference_booked'])} {cur} als Ausgabe gebucht"
+        elif info["stays_open"]:
+            text += f", {fmt_money(info['stays_open'])} {cur} bleiben für die nächste Rechnung offen"
+        else:
+            text += ", stimmt genau ✅"
+        self.note_saved(text)
+        return info
 
     def submit_subscription_data(self) -> tuple[str, dict[str, Any]]:
         """Subentry title/data for a subscription from the dashboard form."""

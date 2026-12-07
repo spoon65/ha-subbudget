@@ -20,6 +20,8 @@ from .const import (
     CONF_ACCOUNT,
     CONF_BANK,
     CONF_CREDIT_LIMIT,
+    CONF_OWN_BALANCE,
+    CONF_SETTLE_WITH,
     CONF_MODE,
     CONF_NOTES,
     CONF_PAYEE,
@@ -198,6 +200,8 @@ class Card:
     name: str
     account_id: str
     credit_limit: float | None = None
+    own_balance: bool = False
+    settle_with: str | None = None
 
     @classmethod
     def from_data(cls, subentry_id: str, title: str, data: Mapping[str, Any]) -> Card:
@@ -207,6 +211,8 @@ class Card:
             name=title,
             account_id=data[CONF_ACCOUNT],
             credit_limit=float(limit) if limit else None,
+            own_balance=bool(data.get(CONF_OWN_BALANCE, False)),
+            settle_with=data.get(CONF_SETTLE_WITH) or None,
         )
 
 

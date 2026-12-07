@@ -30,6 +30,11 @@ CONF_BANK: Final = "bank_id"
 CONF_ACCOUNT: Final = "account_id"
 CONF_OPENING_BALANCE: Final = "opening_balance"
 CONF_CREDIT_LIMIT: Final = "credit_limit"
+# Credit card with its own balance: purchases add up on the card and the
+# settlement account is only charged when the monthly bill is booked.
+CONF_OWN_BALANCE: Final = "own_balance"
+# Card billed together with another card (e.g. a virtual card on the same bill)
+CONF_SETTLE_WITH: Final = "settle_with"
 
 DEFAULT_REMINDER_TIME: Final = "09:00:00"
 
@@ -176,6 +181,7 @@ SERVICE_ADD_TRANSACTION: Final = "add_transaction"
 SERVICE_DELETE_TRANSACTION: Final = "delete_transaction"
 SERVICE_ADD_TRANSFER: Final = "add_transfer"
 SERVICE_SET_BALANCE: Final = "set_balance"
+SERVICE_SETTLE_CARD: Final = "settle_card"
 SERVICE_ADD_SUBSCRIPTION: Final = "add_subscription"
 SERVICE_MARK_PAID: Final = "mark_paid"
 SERVICE_GET_TRANSACTIONS: Final = "get_transactions"

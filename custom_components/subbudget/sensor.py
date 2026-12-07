@@ -53,7 +53,10 @@ async def async_setup_entry(
     for aid, acc in manager.accounts.items():
         async_add_entities([AccountBalanceSensor(manager, acc)], config_subentry_id=aid)
     for cid, card in manager.cards.items():
-        async_add_entities([CardSpentSensor(manager, card)], config_subentry_id=cid)
+        cards = [CardSpentSensor(manager, card)]
+        if card.own_balance and manager.card_root(cid) == cid:
+            cards.append(CardOpenSensor(manager, card))
+        async_add_entities(cards, config_subentry_id=cid)
     for sid, sub in manager.subscriptions.items():
         async_add_entities(
             [
@@ -428,7 +431,62 @@ class CardSpentSensor(SubBudgetEntity, SensorEntity):
             "bank_id": m.accounts[card.account_id].bank_id if card.account_id in m.accounts else None,
             "credit_limit": limit,
             "available": round(limit - self.native_value, 2) if limit else None,
+            "own_balance": m.card_has_balance(card.id),
+            "settled_with": m.cards[m.card_root(card.id)].name if m.card_root(card.id) != card.id else None,
             "transactions": _tx_list(m, m.transactions_between(start, end, card_id=card.id)),
+        }
+
+
+class CardOpenSensor(SubBudgetEntity, SensorEntity):
+    """Card with its own balance: what the next bill should be (bookings not yet settled).
+
+    Covers every card billed together with this one.
+    """
+
+    _attr_device_class = SensorDeviceClass.MONETARY
+    _attr_suggested_display_precision = 2
+    _attr_icon = "mdi:credit-card-clock-outline"
+    _unrecorded_attributes = frozenset({"transactions"})
+
+    def __init__(self, manager: SubBudgetManager, card: Card) -> None:
+        super().__init__(manager, "card_open_balance", obj=card)
+        self._card = card
+        self._attr_native_unit_of_measurement = manager.source_currency(card.id)
+
+    @property
+    def native_value(self) -> float:
+        return round(-self.manager.card_balance(self._card.id), 2) or 0.0
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        m = self.manager
+        card = self._card
+        group = m.card_group(card.id)
+        last = max(
+            (t.date for t in m.transactions if t.card_id in group and t.transfer_id), default=None
+        )
+        # Bookings still unpaid: newest first until they add up to the open amount.
+        open_amount = self.native_value
+        txs, total = [], 0.0
+        for t in sorted(
+            (t for t in m.transactions if t.card_id in group and not t.transfer_id),
+            key=lambda t: (t.date, t.id), reverse=True,
+        ):
+            if round(total, 2) >= open_amount:
+                break
+            txs.append(t)
+            total += -t.signed
+        limit = card.credit_limit
+        return {
+            "card_id": card.id,
+            "cards": [m.cards[c].name for c in group],
+            "account": m.source_label(card.account_id),
+            "account_id": card.account_id,
+            "last_settlement": last.isoformat() if last else None,
+            # Typed bill in the dashboard form vs. what is recorded on the card
+            "preview": m.card_settlement_preview(card.id, m.draft_bill(card.id), m.draft.get("date")),
+            "available": round(limit - self.native_value, 2) if limit else None,
+            "transactions": _tx_list(m, txs),
         }
 
 

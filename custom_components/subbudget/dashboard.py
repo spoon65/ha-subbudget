@@ -236,6 +236,45 @@ def _mushroom_balances(m: SubBudgetManager, ids: Any, net_worth: str | None, acc
     return {"type": "vertical-stack", "cards": cards}
 
 
+def _settle_card(ids: Any, m: Any, card: Any, open_id: str) -> list[Any]:
+    """Form + check for the monthly bill of a card with its own balance."""
+    others = [c.name for cid, c in m.cards.items() if cid != card.id and m.card_root(cid) == card.id]
+    cover = f" (inkl. {', '.join(others)})" if others else ""
+    form = _entities(
+        f"💳 {card.name}-Abrechnung",
+        [
+            _row(ids.hub("select", "form_source"), f"Konto / Karte (= {card.name})"),
+            _row(ids.hub("number", "form_amount"), "Rechnungsbetrag"),
+            _row(ids.hub("date", "form_date"), "Abbuchungsdatum"),
+            _press(
+                ids.hub("button", "settle_card"), "Kartenabrechnung buchen", "Buchen", "mdi:credit-card-check",
+                confirm=f"Rechnung für {card.name} jetzt vom Konto abbuchen?",
+            ),
+        ],
+    )
+    check = {
+        "type": "markdown",
+        "content": (
+            "{% macro f(x) %}{{ '{:,.2f}'.format(x or 0) | replace(',', \"'\") }}{% endmacro %}"
+            f"{{% set p = state_attr('{open_id}', 'preview') or {{}} %}}"
+            f"{{% set last = state_attr('{open_id}', 'last_settlement') %}}"
+            "| | |\n|:--|--:|\n"
+            f"| Erfasst{cover} | {{{{ f(p.recorded) }}}} {{{{ p.currency }}}} |\n"
+            "{% if p.bill is not none %}| Rechnung | {{ f(p.bill) }} {{ p.currency }} |\n"
+            "| **Differenz** | **{{ f(p.difference) }} {{ p.currency }}** "
+            "{% if p.difference > 0 %}⚠️{% elif p.difference < 0 %}⏳{% else %}✅{% endif %} |\n{% endif %}"
+            "{% if last %}| Letzte Abrechnung | {{ last[8:10] }}.{{ last[5:7] }}.{{ last[:4] }} |\n{% endif %}"
+            "\n<details><summary>ℹ️ So geht die Abrechnung</summary>\n\n"
+            f"- Kartenkäufe sammeln sich auf {card.name}, das Konto wird erst am Abbuchungstag belastet.\n"
+            f"- Konto / Karte = {card.name}, Rechnungsbetrag eintippen: oben siehst du erfasst vs. Rechnung.\n"
+            "- ✅ stimmt · ⚠️ Rechnung höher: Differenz wird als Ausgabe gebucht (nicht erfasste Käufe, Gebühren)"
+            " · ⏳ Rechnung tiefer: der Rest bleibt für die nächste Rechnung offen.\n"
+            "- *Buchen* bucht eine ↔️ Umbuchung Konto → Karte (zählt nicht doppelt ins Budget).\n\n</details>"
+        ),
+    }
+    return [form, check]
+
+
 def _month_heading(entity_id: str) -> str:
     """Bold "Monat MM.YYYY" line from the sensor's ``month`` attribute."""
     return (
@@ -538,6 +577,7 @@ def build_dashboard(
     bank_views = []
     for bank in m.banks.values():
         cards: list[Any] = []
+        settle_cards: list[list[Any]] = []
         accounts = [a for a in m.accounts.values() if a.bank_id == bank.id]
         bank_total = ids.get("sensor", bank.id, "bank_balance")
         currencies = sorted({a.currency for a in accounts}) or list(CURRENCIES)
@@ -557,6 +597,8 @@ def build_dashboard(
             for card in (c for c in m.cards.values() if c.account_id == a.id):
                 if cid := ids.get("sensor", card.id, "card_spent_this_month"):
                     rows.append((f"💳 {card.name}, Monat", f"states('{cid}') | float(0)", m.source_currency(card.id) or a.currency))
+                if oid := ids.get("sensor", card.id, "card_open_balance"):
+                    rows.append((f"💳 {card.name}, offen bis Abrechnung", f"states('{oid}') | float(0)", m.source_currency(card.id) or a.currency))
         # Layout: bookings left and wide (2 columns), totals + month right.
         bookings: list[Any] = []
         for a in accounts:
@@ -570,8 +612,20 @@ def build_dashboard(
                         "content": _month_heading(eid) + _tx_table(eid),
                     }
                 )
+        # Cards with their own balance: open bookings + monthly bill.
+        for a in accounts:
+            for card in (c for c in m.cards.values() if c.account_id == a.id):
+                if not (oid := ids.get("sensor", card.id, "card_open_balance")):
+                    continue
+                bookings.append(
+                    _flex_tx(oid, f"💳 {card.name}: offen bis Abrechnung")
+                    if enhanced
+                    else {"type": "markdown", "title": f"💳 {card.name}: offen bis Abrechnung", "content": _tx_table(oid)}
+                )
+                settle_cards.append(_settle_card(ids, m, card, oid))
         if rows:
             cards.append({"type": "markdown", "title": f"🏦 {bank.name}", "content": _balance_md(rows)})
+        cards.extend(c for sc in settle_cards for c in sc if c)
         # Month picker sits under the totals so the left column holds only bookings.
         if c := _entities(
             "📅 Monat",

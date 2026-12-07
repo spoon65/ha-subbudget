@@ -101,6 +101,33 @@ set_balance:
     date:
       selector:
         date:
+settle_card:
+  fields:
+    card:
+      required: true
+      selector:
+        entity:
+          filter:
+            - integration: subbudget
+              domain: sensor
+              device_class: monetary
+    amount:
+      required: true
+      selector:
+        number:
+          min: 0.01
+          step: 0.01
+          mode: box
+    date:
+      selector:
+        date:
+    book_difference:
+      default: true
+      selector:
+        boolean:
+    description:
+      selector:
+        text:
 add_subscription:
   fields:
     name:
