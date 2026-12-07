@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
-
 from homeassistant.components.todo import (
     TodoItem,
     TodoItemStatus,
@@ -15,10 +13,9 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import SubBudgetConfigEntry
-from .const import CURRENCY_CHF, CURRENCY_THB, DUE_SOON_DAYS
+from .const import CURRENCY_CHF, CURRENCY_THB
 from .entity import SubBudgetEntity
 from .manager import SubBudgetManager, fmt_money
-from .sensor import month_bounds
 
 
 async def async_setup_entry(
@@ -42,10 +39,6 @@ class OpenPaymentsTodo(SubBudgetEntity, TodoListEntity):
     def __init__(self, manager: SubBudgetManager) -> None:
         super().__init__(manager, "open_payments")
 
-    def _horizon(self):
-        today = self.manager.today()
-        return max(month_bounds(today)[1], today + timedelta(days=DUE_SOON_DAYS))
-
     @property
     def todo_items(self) -> list[TodoItem]:
         """Only entries you have to act on: manual payments, bills to check, incomes to confirm.
@@ -54,14 +47,9 @@ class OpenPaymentsTodo(SubBudgetEntity, TodoListEntity):
         fixed income) are booked on their own and stay out of this list.
         """
         m = self.manager
-        horizon = self._horizon()
         items: list[TodoItem] = []
-        for sub in m.upcoming():
-            if not sub.needs_action:
-                continue
+        for sub in m.open_payments():
             due = m.next_due(sub.subentry_id)
-            if due > horizon:
-                continue
             other = CURRENCY_THB if sub.currency == CURRENCY_CHF else CURRENCY_CHF
             conv = m.convert(sub.amount, sub.currency, other)
             parts = [m.source_label(sub.payment_source) or f"Konto {sub.currency}"]
@@ -69,7 +57,8 @@ class OpenPaymentsTodo(SubBudgetEntity, TodoListEntity):
                 known = "Ø" if m.has_real_amount(sub.subentry_id) else "Schätzung"
                 summary = f"{sub.name} – {known} ≈ {fmt_money(sub.amount)} {sub.currency}"
                 parts.append(
-                    "Rechnung prüfen, Betrag als Buchung erfassen und bezahlen, dann abhaken"
+                    "Rechnung prüfen und unter «Zahlung bestätigen» mit dem echten Betrag buchen"
+                    " (abhaken bucht die Schätzung)"
                 )
             else:
                 summary = f"{sub.name} – {fmt_money(sub.amount)} {sub.currency}"

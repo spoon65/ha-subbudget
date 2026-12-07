@@ -68,6 +68,22 @@ def _press(
     return {"type": "button", "name": name, "icon": icon, "action_name": label, "tap_action": action}
 
 
+def _pay_card(ids: Any) -> dict[str, Any] | None:
+    """Confirm an open payment: the expected amount is filled in, check and correct it, then book."""
+    return _entities(
+        "💳 Zahlung bestätigen",
+        [
+            _row(ids.hub("select", "pay_entry"), "Offene Zahlung"),
+            _row(ids.hub("number", "form_amount"), "Betrag (stimmt er?)"),
+            _row(ids.hub("date", "form_date"), "Bezahlt am"),
+            _press(
+                ids.hub("button", "save_payment"), "Bezahlt buchen", "Buchen", "mdi:cash-check",
+                confirm="Stimmt der Betrag? Er wird so gebucht und die Zahlung abgehakt.",
+            ),
+        ],
+    )
+
+
 def _edit_card(ids: Any, title: str, booking: bool = False) -> dict[str, Any] | None:
     """Pick a fixed cost (or a booking), change the fields, save or delete."""
     rows = (
@@ -440,6 +456,7 @@ def build_dashboard(
                     else _entities("💰 Kontostände", balances, state_color=False),
                     {"type": "todo-list", "entity": ids.hub("todo", "open_payments"), "title": "✅ Zu erledigen"}
                     if ids.hub("todo", "open_payments") else None,
+                    _pay_card(ids),
                 ]),
                 _section([{"type": "markdown", "title": "📅 Nächste Zahlungen", "content": upcoming_md}]),
                 _section([

@@ -70,6 +70,7 @@ async def async_setup_entry(
             ReminderSelect(m),
             EditSelect(m, "edit_target", "sub"),
             EditSelect(m, "edit_booking", "tx"),
+            PaySelect(m),
         ]
     )
 
@@ -293,3 +294,23 @@ class ReminderSelect(SubBudgetEntity, SelectEntity):
             days = int(option.split()[0])
         if days is not None:
             self.manager.set_draft("reminder_days", days)
+
+
+class PaySelect(SubBudgetEntity, SelectEntity):
+    """Pick an open payment to confirm with the real amount."""
+
+    _attr_icon = "mdi:cash-check"
+
+    def __init__(self, manager: SubBudgetManager) -> None:
+        super().__init__(manager, "pay_entry")
+
+    @property
+    def options(self) -> list[str]:
+        return list(self.manager.pay_choices())
+
+    @property
+    def current_option(self) -> str:
+        return self.manager.pay_label()
+
+    async def async_select_option(self, option: str) -> None:
+        self.manager.select_pay(option)

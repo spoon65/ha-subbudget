@@ -404,6 +404,9 @@
       },
       "save_transfer": {
         "name": "Umbuchung buchen"
+      },
+      "save_payment": {
+        "name": "Zahlung buchen"
       }
     },
     "calendar": {
@@ -547,6 +550,9 @@
       },
       "form_transfer_to": {
         "name": "Umbuchung nach Konto"
+      },
+      "pay_entry": {
+        "name": "Zahlung bestätigen"
       }
     },
     "text": {
