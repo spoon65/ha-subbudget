@@ -342,7 +342,8 @@ async def test_dashboard_form(hass: HomeAssistant, aioclient_mock: AiohttpClient
     # overview: balances + to-dos | next payments | gauges + month
     ov = dash["views"][0]
     assert ov["type"] == "sections" and len(ov["sections"]) == 3
-    assert ov["sections"][0]["cards"][-1]["type"] == "todo-list"
+    assert ov["sections"][0]["cards"][-2]["type"] == "todo-list"
+    assert ov["sections"][0]["cards"][-1]["title"] == "💳 Zahlung bestätigen"
     assert ov["sections"][2]["cards"][-1]["title"] == "📊 Monat im Griff"
     assert "edit_booking" in json.dumps(budget["sections"][2]) and "edit_entry" not in json.dumps(budget["sections"][0])
     # new subscriptions appear in the next payments and in the per-subscription list

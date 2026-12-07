@@ -233,6 +233,8 @@ class Transaction:
     transfer_id: str | None = None
     original_amount: float | None = None
     original_currency: str | None = None
+    # booked from the estimate of a variable bill; replaced by the real booking
+    estimated: bool = False
 
     @property
     def signed(self) -> float:
@@ -254,6 +256,7 @@ class Transaction:
             transfer_id=data.get("transfer_id"),
             original_amount=data.get("original_amount"),
             original_currency=data.get("original_currency"),
+            estimated=bool(data.get("estimated", False)),
         )
 
     def as_dict(self) -> dict[str, Any]:
@@ -271,4 +274,5 @@ class Transaction:
             "transfer_id": self.transfer_id,
             "original_amount": self.original_amount,
             "original_currency": self.original_currency,
+            "estimated": self.estimated,
         }

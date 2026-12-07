@@ -199,7 +199,7 @@ class SubBudgetManager:
             current = sub.period_key(today)
             periods: dict[tuple[int, int], float] = {}
             for t in self.transactions:
-                if t.subscription_id != sid or t.currency != sub.currency:
+                if t.subscription_id != sid or t.currency != sub.currency or t.estimated:
                     continue
                 key = sub.period_key(t.date)
                 if key < current:
@@ -267,15 +267,32 @@ class SubBudgetManager:
         """Assign a manual booking to the estimated entry it pays (e.g. "Strom November")."""
         if sub := self._best_entry(tx):
             tx.subscription_id = sub.subentry_id
+            # the real bill replaces an estimate booked when it was ticked off first
+            self.transactions[:] = [
+                t for t in self.transactions
+                if not (t.estimated and t.subscription_id == sub.subentry_id
+                        and abs((t.date - tx.date).days) <= 45)
+            ]
         return sub
 
-    def _link_recent(self, sub: Subscription, due: date) -> None:
-        """When an estimated entry is ticked off: link a matching booking around its due date."""
+    def _link_recent(self, sub: Subscription, due: date, after: date | None = None) -> bool:
+        """When an estimated entry is ticked off: link a matching booking around its due date.
+
+        A booking already linked counts only if it is newer than the last tick
+        (``after``), so last month's bill does not settle this one.
+        """
         start = due - timedelta(days=45)
         for tx in sorted(self.transactions, key=lambda t: t.date, reverse=True):
-            if start <= tx.date and (best := self._best_entry(tx)) and best.subentry_id == sub.subentry_id:
+            if start > tx.date:
+                continue
+            if tx.subscription_id == sub.subentry_id and not tx.estimated:
+                if after is None or tx.date > after:
+                    return True  # already linked when it was booked
+                continue
+            if (best := self._best_entry(tx)) and best.subentry_id == sub.subentry_id:
                 tx.subscription_id = sub.subentry_id
-                return
+                return True
+        return False
 
     async def _async_save(self) -> None:
         await self._store.async_save(
@@ -329,22 +346,34 @@ class SubBudgetManager:
             self._state[sid]["next_due"] = due.isoformat()
         return changed
 
-    async def async_mark_paid(self, sid: str, book: bool = True, amount: float | None = None) -> None:
+    async def async_mark_paid(
+        self, sid: str, book: bool = True, amount: float | None = None, day: date | None = None
+    ) -> None:
         """Settle the current due date.
 
         - ``amount`` given: book exactly that amount (e.g. the real power bill).
-        - variable bill without amount: only mark done; the payment is booked
-          by hand and linked to the bill (by name / payee).
+        - variable bill without amount: link a booking made by hand (by name /
+          payee); without one, book the estimate so the account still goes
+          down (correct it later under "Buchung bearbeiten").
         - otherwise book the fixed amount; ``book=False`` only advances.
         """
         sub = self.subscriptions[sid]
         due = self.next_due(sid)
+        prev = self._state[sid].get("last_paid")
         self._state[sid]["last_paid"] = self.today().isoformat()
         self._state[sid]["next_due"] = sub.next_after(due).isoformat()
         if amount is not None:
-            self._book_subscription(sub, self.today(), amount)
+            self._book_subscription(sub, day or self.today(), amount)
         elif sub.is_variable:
-            self._link_recent(sub, due)
+            after = date.fromisoformat(prev) if prev else None
+            if not self._link_recent(sub, due, after) and book:
+                self._refresh_variable()  # book the current Ø of real payments if known
+                sub = self.subscriptions[sid]
+                self._book_subscription(sub, self.today(), estimated=True)
+                self.note_saved(
+                    f"{sub.name}: Schätzung {fmt_money(sub.amount)} {sub.currency} gebucht,"
+                    " echten Betrag unter «Buchung bearbeiten» korrigieren"
+                )
         elif book:
             self._book_subscription(sub, self.today())
         self._refresh_variable()
@@ -352,7 +381,9 @@ class SubBudgetManager:
         await self._async_save()
         self.signal()
 
-    def _book_subscription(self, sub: Subscription, day: date, amount: float | None = None) -> None:
+    def _book_subscription(
+        self, sub: Subscription, day: date, amount: float | None = None, estimated: bool = False
+    ) -> None:
         """Record a booking for one paid occurrence of a subscription."""
         account_id, card_id = self.resolve_source(sub.payment_source)
         self.transactions.append(
@@ -367,6 +398,7 @@ class SubBudgetManager:
                 category=sub.category,
                 description=sub.name,
                 subscription_id=sub.subentry_id,
+                estimated=estimated,
             )
         )
 
@@ -1794,6 +1826,59 @@ class SubBudgetManager:
         months.discard(current)
         return sorted(months, reverse=True)[:24]
 
+    # ------------------------------------------------- confirm a payment
+    def open_payments(self) -> list[Subscription]:
+        """Manual / variable entries to act on: due until month end (or within 7 days), incl. overdue."""
+        today = self.today()
+        nxt = (today.replace(day=1) + timedelta(days=32)).replace(day=1)
+        horizon = max(nxt - timedelta(days=1), today + timedelta(days=DUE_SOON_DAYS))
+        return [
+            sub for sub in self.upcoming()
+            if sub.needs_action and self.next_due(sub.subentry_id) <= horizon
+        ]
+
+    def pay_choices(self) -> dict[str, str]:
+        """Label -> subscription id for the "Zahlung bestätigen" select."""
+        choices: dict[str, str] = {self.EDIT_NEW: ""}
+        for sub in self.open_payments():
+            due = self.next_due(sub.subentry_id)
+            approx = "≈ " if sub.is_variable else ""
+            choices[f"{sub.name} · {approx}{fmt_money(sub.amount)} {sub.currency} · fällig {due:%d.%m.}"] = sub.subentry_id
+        return choices
+
+    def pay_label(self) -> str:
+        sid = self.draft.get("pay") or ""
+        return next((label for label, value in self.pay_choices().items() if value == sid), self.EDIT_NEW)
+
+    def select_pay(self, label: str) -> None:
+        """Pick an open payment: the amount field gets the expected amount to check and correct."""
+        sid = self.pay_choices().get(label, "")
+        for key in ("amount", "date", "edit"):
+            self.draft.pop(key, None)
+        self.draft["pay"] = sid or None
+        if sid:
+            self.draft["amount"] = self.subscriptions[sid].amount
+            self.draft["date"] = self.today()
+        self.signal()
+
+    async def async_submit_payment(self) -> None:
+        """Tick off the chosen payment and book the amount from the form (as corrected)."""
+        sid = self.draft.get("pay")
+        if not sid or sid not in self.subscriptions:
+            raise ServiceValidationError("Bitte zuerst eine offene Zahlung auswählen.")
+        self._require_draft("amount")
+        amount = float(self.draft["amount"])
+        day = self.draft.get("date") or self.today()
+        sub = self.subscriptions[sid]
+        await self.async_mark_paid(sid, amount=amount, day=day)
+        for key in ("pay", "amount", "date"):
+            self.draft.pop(key, None)
+        self.note_saved(
+            f"Bezahlt: {sub.name}, {fmt_money(amount)} {sub.currency}"
+            f" ({self.source_label(sub.payment_source) or sub.currency}, {day:%d.%m.%Y})"
+        )
+        self.signal()
+
     # ------------------------------------------------- edit from the dashboard
     EDIT_NEW = "– nichts gewählt –"
     _FORM_KEYS = (
@@ -1904,6 +1989,7 @@ class SubBudgetManager:
         item.category = self.draft.get("category", item.category)
         item.description = (self.draft.get("description") or "").strip()
         item.original_amount, item.original_currency = original_amount, original_currency
+        item.estimated = False  # corrected by hand: now the real amount
         self._link_booking(item)
         self._refresh_variable()
         self._clear_edit()

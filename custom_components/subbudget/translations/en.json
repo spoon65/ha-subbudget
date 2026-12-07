@@ -404,6 +404,9 @@
       },
       "save_transfer": {
         "name": "Book transfer"
+      },
+      "save_payment": {
+        "name": "Book payment"
       }
     },
     "calendar": {
@@ -547,6 +550,9 @@
       },
       "form_transfer_to": {
         "name": "Transfer to account"
+      },
+      "pay_entry": {
+        "name": "Confirm payment"
       }
     },
     "text": {

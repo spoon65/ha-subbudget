@@ -170,9 +170,16 @@ async def test_variable_bill(hass: HomeAssistant, aioclient_mock: AiohttpClientM
     # next month: tick first, book afterwards -> still linked; average of real payments
     freezer.move_to("2027-01-07 08:00:00+00:00")
     await call(DOMAIN, "mark_paid", {"subscription": "Strom"})
-    assert len(m.transactions) == count  # variable without amount: nothing booked
+    # variable without a matching booking: the current estimate (Ø) is booked so the account goes down
+    strom = [t for t in m.transactions if t.subscription_id == "sub_strom"]
+    assert len(strom) == 2
+    est = strom[-1]
+    assert est.estimated and est.amount == 95.5
     await call(DOMAIN, "add_transaction", {"source": "acc_ubs", "amount": 104.5, "category": "utilities",
                                            "description": "Strom Dezember"}, return_response=True)
+    # the real bill replaces the estimate (no double booking)
+    strom = [t for t in m.transactions if t.subscription_id == "sub_strom"]
+    assert len(strom) == 2 and not any(t.estimated for t in strom)
     # December is complete now: its real payment replaces the estimate
     assert m.subscriptions["sub_strom"].amount == 95.5
     assert hass.states.get("sensor.strom_next_payment").attributes["badge"] == "🧾 Ø echte Zahlungen · Privatkonto"
@@ -305,3 +312,26 @@ async def test_reminder_on_due_day(hass: HomeAssistant, aioclient_mock: AiohttpC
     assert "Fitness" in await check("2026-12-20")
     assert "heute automatisch abgebucht" in next(c for c in calls if "Fitness" in c.data["message"]).data["message"]
     assert "Fitness" not in await check("2026-12-21")
+
+
+async def test_confirm_payment_form(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory):
+    """Pick an open variable bill, correct the pre-filled amount, book it."""
+    entry = await _setup(hass, aioclient_mock, freezer)
+    m = entry.runtime_data
+
+    async def call(domain, service, data, **kw):
+        r = await hass.services.async_call(domain, service, data, blocking=True, **kw)
+        await hass.async_block_till_done()
+        return r
+
+    pay = "select.subbudget_confirm_payment"
+    label = next(o for o in hass.states.get(pay).attributes["options"] if o.startswith("Strom"))
+    await call("select", "select_option", {"entity_id": pay, "option": label})
+    assert float(hass.states.get("number.subbudget_booking_amount").state) == 80.0
+    await call("number", "set_value", {"entity_id": "number.subbudget_booking_amount", "value": 87.35})
+    await call("button", "press", {"entity_id": "button.subbudget_book_payment"})
+    tx = m.transactions[-1]
+    assert tx.amount == 87.35 and tx.subscription_id == "sub_strom" and not tx.estimated
+    assert m.next_due("sub_strom").isoformat() == "2027-01-06"
+    assert not any(o.startswith("Strom") for o in hass.states.get(pay).attributes["options"])
+    assert hass.states.get(pay).state == "– nichts gewählt –"
