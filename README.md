@@ -44,6 +44,8 @@ Auf der Integrationsseite gibt es neben „Abo hinzufügen“ jetzt auch:
   - **Abrechnung zusammen mit**: für eine virtuelle oder Zusatzkarte auf derselben Rechnung. Ihre Käufe zählen zur offenen Summe der Hauptkarte.
   - **Kartenabrechnung** am Abbuchungstag: im Bank-Tab bei Konto / Karte die Karte wählen, Rechnungsbetrag eintippen. Die Karte zeigt *erfasst*, *Rechnung* und *Differenz*. **Buchen** bucht eine ↔️ Umbuchung Konto → Karte (zählt nicht doppelt ins Budget). Rechnung höher als erfasst: die Differenz wird als Ausgabe gebucht (nicht erfasste Käufe, Gebühren). Rechnung tiefer: der Rest (Käufe nach Rechnungsschluss) bleibt für die nächste Rechnung offen.
 
+**Umbuchung zwischen eigenen Konten** (ab v2.16.0): im Bank-Tab (Karte „↔️ Umbuchung“) oder unter „Neu erfassen“ *Von Konto*, *Nach Konto*, Betrag und Datum wählen → **Buchen**. Geht innerhalb einer Bank (Privatkonto → Sparkonto) und zwischen Banken. Bei anderer Währung den gutgeschriebenen Betrag eintippen, sonst rechnet der Kurs. Umbuchungen erscheinen mit ↔️ und zählen nicht ins Budget.
+
 Abos wählen unter **„Bezahlt von“** ein Konto oder eine Karte. Wird ein Abo bezahlt (Button, To-do-Liste, Lastschrift-Automatik oder `subbudget.mark_paid`), entsteht automatisch eine **Buchung** auf diesem Konto. Rückwirkende Fälligkeiten vor dem Anlegen werden nicht nachgebucht.
 
 Buchungen liegen in `.storage/subbudget.<entry_id>` und überleben Neustarts.

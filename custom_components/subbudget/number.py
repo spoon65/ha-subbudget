@@ -24,6 +24,7 @@ async def async_setup_entry(
         [
             *(BudgetNumber(manager, cur) for cur in CURRENCIES),
             DraftNumber(manager, "form_amount", "amount", "mdi:cash"),
+            DraftNumber(manager, "form_received", "received", "mdi:cash-plus"),
             DraftNumber(manager, "budget_amount", "budget_amount", "mdi:wallet-plus"),
         ]
     )

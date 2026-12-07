@@ -1645,6 +1645,50 @@ class SubBudgetManager:
         self.note_saved(text)
         return info
 
+    def draft_target(self) -> str | None:
+        """Target account of a transfer in the dashboard form (default: first other account)."""
+        target = self.draft.get("transfer_to")
+        if target in self.accounts:
+            return target
+        source = self.draft_source()
+        return next((a for a in self.accounts if a != source), None)
+
+    async def async_submit_transfer(self) -> tuple[Transaction, Transaction]:
+        """Book a transfer between two own accounts from the dashboard form."""
+        source = self.draft_source()
+        if source not in self.accounts:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="not_an_account",
+                translation_placeholders={"value": self.source_label(source) or "–"},
+            )
+        target = self.draft_target()
+        if target is None or target == source:
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="same_account")
+        self.draft.update(source=source, transfer_to=target)
+        self._require_draft("amount")
+        received = None
+        if self.accounts[source].currency != self.accounts[target].currency and self.draft.get("received"):
+            received = float(self.draft["received"])
+        out, inc = await self.async_add_transfer(
+            source,
+            target,
+            float(self.draft["amount"]),
+            received=received,
+            day=self.draft.get("date"),
+            description=self.draft.get("description", ""),
+        )
+        for key in ("amount", "received", "description", "date", "edit"):
+            self.draft.pop(key, None)
+        text = (
+            f"Umbuchung {self.source_label(source)} → {self.source_label(target)}:"
+            f" {fmt_money(out.amount)} {out.currency}"
+        )
+        if inc.currency != out.currency:
+            text += f" = {fmt_money(inc.amount)} {inc.currency}"
+        self.note_saved(f"{text} ({out.date.strftime('%d.%m.%Y')})")
+        return out, inc
+
     def submit_subscription_data(self) -> tuple[str, dict[str, Any]]:
         """Subentry title/data for a subscription from the dashboard form."""
         source = self.draft_source()

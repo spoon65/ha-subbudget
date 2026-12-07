@@ -36,6 +36,7 @@ async def async_setup_entry(
             FormButton(manager, "test_notify", "mdi:bell-ring"),
             FormButton(manager, "save_booking", "mdi:content-save"),
             FormButton(manager, "settle_card", "mdi:credit-card-check"),
+            FormButton(manager, "save_transfer", "mdi:bank-transfer"),
             FormButton(manager, "save_subscription", "mdi:repeat"),
             FormButton(manager, "save_budget", "mdi:wallet"),
             ExportButton(manager),
@@ -85,6 +86,8 @@ class FormButton(SubBudgetEntity, ButtonEntity):
             await m.async_submit_booking()
         elif self._key == "settle_card":
             await m.async_submit_settlement()
+        elif self._key == "save_transfer":
+            await m.async_submit_transfer()
         elif self._key == "save_budget":
             await m.async_submit_budget()
         elif self._key == "save_edit":
