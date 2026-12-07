@@ -401,6 +401,9 @@
       },
       "settle_card": {
         "name": "Kartenabrechnung buchen"
+      },
+      "save_transfer": {
+        "name": "Umbuchung buchen"
       }
     },
     "calendar": {
@@ -417,6 +420,9 @@
       },
       "budget_amount": {
         "name": "Budget Betrag"
+      },
+      "form_received": {
+        "name": "Umbuchung Gutschrift"
       }
     },
     "todo": {
@@ -538,6 +544,9 @@
       },
       "form_reminder": {
         "name": "Erinnerung"
+      },
+      "form_transfer_to": {
+        "name": "Umbuchung nach Konto"
       }
     },
     "text": {
@@ -568,7 +577,7 @@
       "message": "Kein Wechselkurs für die Umrechnung verfügbar."
     },
     "same_account": {
-      "message": "Quell- und Zielkonto sind identisch."
+      "message": "Von- und Nach-Konto sind gleich. Wähle ein anderes Zielkonto."
     },
     "not_loaded": {
       "message": "SubBudget ist nicht eingerichtet."
@@ -581,6 +590,9 @@
     },
     "not_a_card": {
       "message": "{value} ist keine Kreditkarte. Wähle bei Konto / Karte die Karte."
+    },
+    "not_an_account": {
+      "message": "{value} ist kein Konto. Umbuchungen gehen nur zwischen Konten (Kartenrechnungen über die Kartenabrechnung)."
     }
   },
   "services": {

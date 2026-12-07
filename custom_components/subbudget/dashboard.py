@@ -275,6 +275,27 @@ def _settle_card(ids: Any, m: Any, card: Any, open_id: str) -> list[Any]:
     return [form, check]
 
 
+def _transfer_card(ids: Any, m: Any) -> dict[str, Any] | None:
+    """Form for a transfer between two own accounts (same or another bank)."""
+    if len(m.accounts) < 2:
+        return None
+    multi = len({a.currency for a in m.accounts.values()}) > 1
+    return _entities(
+        "↔️ Umbuchung zwischen eigenen Konten",
+        [
+            _row(ids.hub("select", "form_source"), "Von Konto"),
+            _row(ids.hub("select", "form_transfer_to"), "Nach Konto"),
+            _row(ids.hub("number", "form_amount"), "Betrag"),
+            _row(ids.hub("number", "form_received"), "Gutschrift (nur andere Währung, 0 = Kurs)") if multi else None,
+            _row(ids.hub("date", "form_date"), "Datum"),
+            _press(
+                ids.hub("button", "save_transfer"), "Umbuchung buchen", "Buchen", "mdi:bank-transfer",
+                confirm="Umbuchung jetzt buchen?",
+            ),
+        ],
+    )
+
+
 def _month_heading(entity_id: str) -> str:
     """Bold "Monat MM.YYYY" line from the sensor's ``month`` attribute."""
     return (
@@ -443,6 +464,16 @@ def build_dashboard(
             _row(ids.hub("text", "form_description"), "Beschreibung"),
             _row(ids.hub("date", "form_date"), "Datum"),
             _press(ids.hub("button", "save_booking"), "Buchung speichern", "Speichern"),
+            *(
+                [
+                    {"type": "section", "label": "Als Umbuchung (Konto → eigenes Konto)"},
+                    _row(ids.hub("select", "form_transfer_to"), "Nach Konto"),
+                    _row(ids.hub("number", "form_received"), "Gutschrift (nur andere Währung, 0 = Kurs)"),
+                    _press(ids.hub("button", "save_transfer"), "Umbuchung buchen", "Buchen", "mdi:bank-transfer"),
+                ]
+                if len(m.accounts) > 1
+                else []
+            ),
             {"type": "section", "label": "Als Fixkosten-Posten"},
             _row(ids.hub("select", "form_interval"), "Intervall"),
             _row(ids.hub("select", "form_mode"), "Ausführung"),
@@ -469,6 +500,7 @@ def build_dashboard(
         + _help("Hilfe zum Erfassen", [
             "**Buchung:** Konto, Betrag, Beschreibung, Datum → *Buchung speichern*. Danach steht oben, was gespeichert wurde, und das Formular leert sich.",
             "**Letzte Beschreibungen:** übernimmt Text, Kategorie, Art und Konto, damit dieselbe Firma immer gleich heißt.",
+            "**Umbuchung:** Konto = Von-Konto, Betrag, *Nach Konto* → *Umbuchung buchen*. Zählt nicht ins Budget (↔️). Bei anderer Währung Gutschrift eintippen, sonst rechnet der Kurs.",
             "**Fixkosten-Posten:** Beschreibung = Name, Datum = erste Fälligkeit, dazu Intervall, Ausführung und Erinnerung → *Als Abo / Fixkosten speichern*.",
             "**Gesamtbudget:** rechnet sich aus den Fixkosten (jährliche durch 12). Eigene Zahl eintippen = fest, 0 = wieder automatisch.",
             "**Kategorie-Budget:** Betrag 0 entfernt es.",
@@ -625,6 +657,8 @@ def build_dashboard(
                 settle_cards.append(_settle_card(ids, m, card, oid))
         if rows:
             cards.append({"type": "markdown", "title": f"🏦 {bank.name}", "content": _balance_md(rows)})
+        if transfer := _transfer_card(ids, m):
+            cards.append(transfer)
         cards.extend(c for sc in settle_cards for c in sc if c)
         # Month picker sits under the totals so the left column holds only bookings.
         if c := _entities(

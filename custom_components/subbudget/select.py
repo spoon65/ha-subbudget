@@ -53,6 +53,7 @@ async def async_setup_entry(
     async_add_entities(
         [
             SourceSelect(m),
+            TransferTargetSelect(m),
             DraftSelect(m, "form_entry_type", "entry_type", lambda: ENTRY_TYPES, TYPE_EXPENSE, "mdi:swap-vertical"),
             DraftSelect(m, "form_category", "category", lambda: TRANSACTION_CATEGORIES, "other", "mdi:shape"),
             DraftSelect(m, "form_currency", "currency", lambda: ["account", *CURRENCIES], "account", "mdi:currency-sign"),
@@ -139,6 +140,34 @@ class SourceSelect(SubBudgetEntity, SelectEntity):
         for sid, label in self._labels().items():
             if label == option:
                 self.manager.set_draft("source", sid)
+                return
+
+
+class TransferTargetSelect(SubBudgetEntity, SelectEntity):
+    """Target account of a transfer in the dashboard form (accounts only)."""
+
+    _attr_icon = "mdi:bank-transfer-in"
+
+    def __init__(self, manager: SubBudgetManager) -> None:
+        super().__init__(manager, "form_transfer_to")
+
+    def _labels(self) -> dict[str, str]:
+        m = self.manager
+        return {aid: m.source_label(aid) or aid for aid in m.accounts}
+
+    @property
+    def options(self) -> list[str]:
+        return list(self._labels().values()) or ["–"]
+
+    @property
+    def current_option(self) -> str | None:
+        target = self.manager.draft_target()
+        return self._labels().get(target, "–") if target else "–"
+
+    async def async_select_option(self, option: str) -> None:
+        for aid, label in self._labels().items():
+            if label == option:
+                self.manager.set_draft("transfer_to", aid)
                 return
 
 
