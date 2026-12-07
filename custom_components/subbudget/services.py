@@ -47,6 +47,7 @@ from .const import (
     SERVICE_GET_TRANSACTIONS,
     SERVICE_MARK_PAID,
     SERVICE_SET_BALANCE,
+    SERVICE_SETTLE_CARD,
     SERVICE_SET_BUDGET,
     BUDGET_TOTAL,
     SUBENTRY_TYPE,
@@ -68,6 +69,8 @@ ATTR_SUBSCRIPTION = "subscription"
 ATTR_START = "start"
 ATTR_END = "end"
 ATTR_BANK = "bank"
+ATTR_CARD = "card"
+ATTR_BOOK_DIFFERENCE = "book_difference"
 
 _AMOUNT = vol.All(vol.Coerce(float), vol.Range(min=0.01))
 
@@ -98,6 +101,15 @@ SET_BALANCE_SCHEMA = vol.Schema(
         vol.Required(ATTR_ACCOUNT): cv.string,
         vol.Required(ATTR_BALANCE): vol.Coerce(float),
         vol.Optional(ATTR_DATE): cv.date,
+    }
+)
+SETTLE_CARD_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_CARD): cv.string,
+        vol.Required(CONF_AMOUNT): _AMOUNT,
+        vol.Optional(ATTR_DATE): cv.date,
+        vol.Optional(ATTR_BOOK_DIFFERENCE, default=True): cv.boolean,
+        vol.Optional(ATTR_DESCRIPTION, default=""): cv.string,
     }
 )
 ADD_SUBSCRIPTION_SCHEMA = vol.Schema(
@@ -198,6 +210,20 @@ def async_setup_services(hass: HomeAssistant) -> None:
         tx = await m.async_set_balance(acc, call.data[ATTR_BALANCE], call.data.get(ATTR_DATE))
         return {"transaction": m.transaction_info(tx) if tx else None, "balance": m.balance(acc)}
 
+    async def settle_card(call: ServiceCall) -> ServiceResponse:
+        m = _manager(hass)
+        d = call.data
+        card = m.find_source(d[ATTR_CARD])
+        if card not in m.cards:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="not_a_card",
+                translation_placeholders={"value": d[ATTR_CARD]},
+            )
+        return await m.async_settle_card(
+            card, d[CONF_AMOUNT], d.get(ATTR_DATE), d[ATTR_BOOK_DIFFERENCE], d[ATTR_DESCRIPTION]
+        )
+
     async def add_subscription(call: ServiceCall) -> ServiceResponse:
         m = _manager(hass)
         d: dict[str, Any] = dict(call.data)
@@ -274,6 +300,10 @@ def async_setup_services(hass: HomeAssistant) -> None:
     )
     hass.services.async_register(
         DOMAIN, SERVICE_SET_BALANCE, set_balance, SET_BALANCE_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_SETTLE_CARD, settle_card, SETTLE_CARD_SCHEMA,
         supports_response=SupportsResponse.OPTIONAL,
     )
     hass.services.async_register(

@@ -198,10 +198,14 @@
           "data": {
             "name": "Name",
             "account_id": "Abrechnungskonto",
-            "credit_limit": "Limite (optional)"
+            "credit_limit": "Limite (optional)",
+            "own_balance": "Eigener Saldo (Monatsrechnung)",
+            "settle_with": "Abrechnung zusammen mit"
           },
           "data_description": {
-            "account_id": "Buchungen auf der Karte belasten dieses Konto."
+            "account_id": "Buchungen auf der Karte belasten dieses Konto.",
+            "own_balance": "Käufe sammeln sich auf der Karte. Das Konto wird erst belastet, wenn du die Kartenabrechnung buchst.",
+            "settle_with": "Für eine virtuelle oder Zusatzkarte, die auf der Rechnung einer anderen Karte erscheint."
           }
         },
         "reconfigure": {
@@ -209,7 +213,13 @@
           "data": {
             "name": "Name",
             "account_id": "Abrechnungskonto",
-            "credit_limit": "Limite (optional)"
+            "credit_limit": "Limite (optional)",
+            "own_balance": "Eigener Saldo (Monatsrechnung)",
+            "settle_with": "Abrechnung zusammen mit"
+          },
+          "data_description": {
+            "own_balance": "Käufe sammeln sich auf der Karte. Das Konto wird erst belastet, wenn du die Kartenabrechnung buchst.",
+            "settle_with": "Für eine virtuelle oder Zusatzkarte, die auf der Rechnung einer anderen Karte erscheint."
           }
         }
       },
@@ -356,6 +366,9 @@
       },
       "fixed_costs": {
         "name": "Fixkosten pro Monat"
+      },
+      "card_open_balance": {
+        "name": "Offen bis Abrechnung"
       }
     },
     "button": {
@@ -385,6 +398,9 @@
       },
       "test_notify": {
         "name": "Testnachricht senden"
+      },
+      "settle_card": {
+        "name": "Kartenabrechnung buchen"
       }
     },
     "calendar": {
@@ -559,6 +575,12 @@
     },
     "form_incomplete": {
       "message": "Bitte ausfüllen: {fields}."
+    },
+    "card_without_balance": {
+      "message": "{card} hat keinen eigenen Saldo. Schalte zuerst „Eigener Saldo“ in den Karteneinstellungen ein."
+    },
+    "not_a_card": {
+      "message": "{value} ist keine Kreditkarte. Wähle bei Konto / Karte die Karte."
     }
   },
   "services": {
@@ -771,6 +793,29 @@
     "export": {
       "name": "Exportieren",
       "description": "Schreibt Buchungen, Fixkosten und Konten als CSV (Excel) und alle Daten als JSON nach /config/subbudget_exports (nicht öffentlich) und zeigt Download-Links (1 Stunde gültig) als Benachrichtigung. Der vorherige Export wird ersetzt."
+    },
+    "settle_card": {
+      "name": "Kartenabrechnung buchen",
+      "description": "Bucht die monatliche Kreditkartenrechnung: Das Abrechnungskonto bezahlt die Karte. Ist die Rechnung höher als erfasst, wird die Differenz als Ausgabe gebucht, ist sie tiefer, bleibt der Rest offen.",
+      "fields": {
+        "card": {
+          "name": "Karte",
+          "description": "Ausgaben-Sensor der Karte oder ihr Name."
+        },
+        "amount": {
+          "name": "Rechnungsbetrag"
+        },
+        "date": {
+          "name": "Datum"
+        },
+        "book_difference": {
+          "name": "Differenz buchen",
+          "description": "Höhere Rechnung als erfasst als Ausgabe auf der Karte buchen."
+        },
+        "description": {
+          "name": "Beschreibung"
+        }
+      }
     }
   }
 }

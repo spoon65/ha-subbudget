@@ -27,6 +27,8 @@ from .const import (
     CONF_AUTO_ADVANCE,
     CONF_BANK,
     CONF_CREDIT_LIMIT,
+    CONF_OWN_BALANCE,
+    CONF_SETTLE_WITH,
     CONF_BASE_CURRENCY,
     CONF_CATEGORY,
     CONF_CURRENCY,
@@ -433,10 +435,25 @@ class AccountSubentryFlow(ConfigSubentryFlow):
         )
 
 
+SETTLE_ALONE = "none"
+
+
+def _card_data(data: dict[str, Any]) -> dict[str, Any]:
+    """Normalise the card form (no partner card = own bill)."""
+    if data.get(CONF_SETTLE_WITH) in (None, "", SETTLE_ALONE):
+        data.pop(CONF_SETTLE_WITH, None)
+    return data
+
+
 class CardSubentryFlow(ConfigSubentryFlow):
     """Add / edit a credit card linked to a settlement account."""
 
-    def _schema(self) -> vol.Schema:
+    def _schema(self, own_id: str | None = None) -> vol.Schema:
+        partners = [
+            selector.SelectOptionDict(value=sid, label=f"💳 {card.title}")
+            for sid, card in _subentries(self._get_entry(), SUBENTRY_CARD).items()
+            if sid != own_id and not card.data.get(CONF_SETTLE_WITH)
+        ]
         return vol.Schema(
             {
                 vol.Required(CONF_NAME): selector.TextSelector(),
@@ -449,6 +466,13 @@ class CardSubentryFlow(ConfigSubentryFlow):
                 vol.Optional(CONF_CREDIT_LIMIT): selector.NumberSelector(
                     selector.NumberSelectorConfig(min=0, step=1, mode=selector.NumberSelectorMode.BOX)
                 ),
+                vol.Optional(CONF_OWN_BALANCE, default=False): selector.BooleanSelector(),
+                vol.Optional(CONF_SETTLE_WITH, default=SETTLE_ALONE): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[selector.SelectOptionDict(value=SETTLE_ALONE, label="– eigene Rechnung –"), *partners],
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
             }
         )
 
@@ -456,7 +480,7 @@ class CardSubentryFlow(ConfigSubentryFlow):
         if not _subentries(self._get_entry(), SUBENTRY_ACCOUNT):
             return self.async_abort(reason="no_accounts")
         if user_input is not None:
-            data = dict(user_input)
+            data = _card_data(dict(user_input))
             name = data.pop(CONF_NAME).strip()
             return self.async_create_entry(title=name, data=data)
         return self.async_show_form(step_id="user", data_schema=self._schema())
@@ -466,12 +490,13 @@ class CardSubentryFlow(ConfigSubentryFlow):
     ) -> SubentryFlowResult:
         subentry = self._get_reconfigure_subentry()
         if user_input is not None:
-            data = dict(user_input)
+            data = _card_data(dict(user_input))
             name = data.pop(CONF_NAME).strip()
             return self.async_update_and_abort(self._get_entry(), subentry, title=name, data=data)
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=self.add_suggested_values_to_schema(
-                self._schema(), {CONF_NAME: subentry.title, **subentry.data}
+                self._schema(subentry.subentry_id),
+                {CONF_NAME: subentry.title, CONF_SETTLE_WITH: SETTLE_ALONE, **subentry.data},
             ),
         )

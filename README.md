@@ -40,6 +40,9 @@ Auf der Integrationsseite gibt es neben „Abo hinzufügen“ jetzt auch:
 - **Bank hinzufügen**: beliebig viele Banken (z. B. UBS, Kasikornbank).
 - **Konto hinzufügen**: pro Bank beliebig viele Konten (Privatkonto, Sparkonto …), jedes mit **fester Währung** (CHF oder THB) und Startsaldo.
 - **Kreditkarte hinzufügen**: fest an ein **Abrechnungskonto** gebunden. Buchungen auf der Karte belasten dieses Konto.
+  - **Eigener Saldo (Monatsrechnung)** (ab v2.15.0): Kartenkäufe sammeln sich auf der Karte, das Konto bleibt unberührt bis zur Abbuchung. So stimmt der Kontostand jeden Tag mit dem E-Banking. `sensor.<karte>_open_balance` zeigt, was die nächste Rechnung sein sollte.
+  - **Abrechnung zusammen mit**: für eine virtuelle oder Zusatzkarte auf derselben Rechnung. Ihre Käufe zählen zur offenen Summe der Hauptkarte.
+  - **Kartenabrechnung** am Abbuchungstag: im Bank-Tab bei Konto / Karte die Karte wählen, Rechnungsbetrag eintippen. Die Karte zeigt *erfasst*, *Rechnung* und *Differenz*. **Buchen** bucht eine ↔️ Umbuchung Konto → Karte (zählt nicht doppelt ins Budget). Rechnung höher als erfasst: die Differenz wird als Ausgabe gebucht (nicht erfasste Käufe, Gebühren). Rechnung tiefer: der Rest (Käufe nach Rechnungsschluss) bleibt für die nächste Rechnung offen.
 
 Abos wählen unter **„Bezahlt von“** ein Konto oder eine Karte. Wird ein Abo bezahlt (Button, To-do-Liste, Lastschrift-Automatik oder `subbudget.mark_paid`), entsteht automatisch eine **Buchung** auf diesem Konto. Rückwirkende Fälligkeiten vor dem Anlegen werden nicht nachgebucht.
 
@@ -49,6 +52,7 @@ Buchungen liegen in `.storage/subbudget.<entry_id>` und überleben Neustarts.
 |---|---|
 | `sensor.<bank>_<konto>_balance` | Kontostand in Kontowährung; Attribute: Einnahmen/Ausgaben und Buchungen des Monats, Gegenwert in der anderen Währung |
 | `sensor.<karte>_spent_this_month` | Kartenumsatz im Kalendermonat; Attribute: Limite, verfügbar, Buchungen |
+| `sensor.<karte>_open_balance` | Nur Karten mit eigenem Saldo: offen bis zur nächsten Abrechnung; Attribute: offene Buchungen, letzte Abrechnung, `preview` (erfasst vs. eingetippte Rechnung) |
 | `sensor.<bank>_total_balance` | Alle Konten der Bank, umgerechnet in die Hauptwährung |
 | `sensor.subbudget_total_balance_all_accounts` | Alle Konten, umgerechnet; Attribute `chf`, `thb`, `total_chf`, `total_thb` |
 | `sensor.subbudget_bookings_this_month` | Anzahl Buchungen im Monat; Attribut `transactions` |
@@ -65,6 +69,7 @@ Unter **Einstellungen** wählst du den **Wechselkurs-Sensor** (Default `sensor.c
 | `subbudget.delete_transaction` | Buchung löschen (bei Überweisungen beide Seiten) |
 | `subbudget.add_transfer` | Überweisung zwischen zwei Konten, z. B. CHF → THB; erhaltener Betrag optional |
 | `subbudget.set_balance` | Kontostand auf einen Wert setzen (bucht eine Korrektur) |
+| `subbudget.settle_card` | Kartenabrechnung buchen (Karte mit eigenem Saldo): `card`, `amount` = Rechnungsbetrag, optional `date`, `book_difference` (Standard: ja) |
 | `subbudget.add_subscription` | Abo anlegen (wie im UI) |
 | `subbudget.mark_paid` | Abo als bezahlt markieren |
 | `subbudget.get_transactions` | Buchungen eines Zeitraums abrufen (Antwort-Aktion) |

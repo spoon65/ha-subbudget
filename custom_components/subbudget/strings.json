@@ -198,10 +198,14 @@
           "data": {
             "name": "Name",
             "account_id": "Settlement account",
-            "credit_limit": "Credit limit (optional)"
+            "credit_limit": "Credit limit (optional)",
+            "own_balance": "Own balance (monthly bill)",
+            "settle_with": "Billed together with"
           },
           "data_description": {
-            "account_id": "Card bookings are charged to this account."
+            "account_id": "Card bookings are charged to this account.",
+            "own_balance": "Purchases add up on the card. The account is only charged when you book the bill (Kartenabrechnung).",
+            "settle_with": "For a virtual or additional card that appears on another card's bill."
           }
         },
         "reconfigure": {
@@ -209,7 +213,13 @@
           "data": {
             "name": "Name",
             "account_id": "Settlement account",
-            "credit_limit": "Credit limit (optional)"
+            "credit_limit": "Credit limit (optional)",
+            "own_balance": "Own balance (monthly bill)",
+            "settle_with": "Billed together with"
+          },
+          "data_description": {
+            "own_balance": "Purchases add up on the card. The account is only charged when you book the bill (Kartenabrechnung).",
+            "settle_with": "For a virtual or additional card that appears on another card's bill."
           }
         }
       },
@@ -356,6 +366,9 @@
       },
       "fixed_costs": {
         "name": "Fixed costs per month"
+      },
+      "card_open_balance": {
+        "name": "Open balance"
       }
     },
     "button": {
@@ -385,6 +398,9 @@
       },
       "test_notify": {
         "name": "Send test notification"
+      },
+      "settle_card": {
+        "name": "Book card bill"
       }
     },
     "calendar": {
@@ -559,6 +575,12 @@
     },
     "form_incomplete": {
       "message": "Please fill in: {fields}."
+    },
+    "card_without_balance": {
+      "message": "{card} has no own balance. Enable 'Own balance' in the card settings first."
+    },
+    "not_a_card": {
+      "message": "{value} is not a credit card."
     }
   },
   "services": {
@@ -771,6 +793,29 @@
     "export": {
       "name": "Export",
       "description": "Writes bookings, fixed costs and accounts as CSV (Excel) and all data as JSON to /config/subbudget_exports (not public) and shows download links (valid for one hour) as a notification. The previous export is replaced."
+    },
+    "settle_card": {
+      "name": "Book card bill",
+      "description": "Books the monthly credit card bill: the settlement account pays the card. A higher bill than recorded books the difference as an expense, a lower one leaves the rest open.",
+      "fields": {
+        "card": {
+          "name": "Card",
+          "description": "Spending sensor of the card, or its name."
+        },
+        "amount": {
+          "name": "Bill amount"
+        },
+        "date": {
+          "name": "Date"
+        },
+        "book_difference": {
+          "name": "Book difference",
+          "description": "Book a higher bill than recorded as an expense on the card."
+        },
+        "description": {
+          "name": "Description"
+        }
+      }
     }
   }
 }
