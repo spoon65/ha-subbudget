@@ -553,6 +553,9 @@
       },
       "pay_entry": {
         "name": "Zahlung bestätigen"
+      },
+      "pay_source": {
+        "name": "Zahlung von Konto"
       }
     },
     "text": {
@@ -759,6 +762,10 @@
         "amount": {
           "name": "Tatsächlicher Betrag",
           "description": "Bucht genau diesen Betrag (z. B. die echte Stromrechnung). Ohne Betrag wird eine variable Rechnung nur als erledigt markiert."
+        },
+        "source": {
+          "name": "Konto oder Karte",
+          "description": "Nur für diese Zahlung: Konto oder Karte, von der wirklich bezahlt wurde (ID, Name oder Saldo-Sensor). Standard: das beim Eintrag hinterlegte."
         }
       }
     },

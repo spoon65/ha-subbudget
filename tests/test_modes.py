@@ -1,11 +1,16 @@
 """Execution modes: automatic, manual and variable entries."""
 
+from types import MappingProxyType
+from unittest.mock import patch
+
+import pytest
 from freezegun.api import FrozenDateTimeFactory
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_capture_events, async_mock_service
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
-from homeassistant.config_entries import ConfigSubentryData
+from homeassistant.config_entries import ConfigSubentry, ConfigSubentryData
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 
 from custom_components.subbudget.const import DOMAIN, EVENT_PAYMENT_DUE, RATE_API_URL
 
@@ -335,3 +340,76 @@ async def test_confirm_payment_form(hass: HomeAssistant, aioclient_mock: Aiohttp
     assert m.next_due("sub_strom").isoformat() == "2027-01-06"
     assert not any(o.startswith("Strom") for o in hass.states.get(pay).attributes["options"])
     assert hass.states.get(pay).state == "– nichts gewählt –"
+
+
+async def test_confirm_payment_other_account(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+):
+    """The stored account is pre-selected; another one counts for this payment only."""
+    entry = _entry()
+    freezer.move_to("2026-12-03 08:00:00+00:00")
+    await hass.config.async_set_time_zone("UTC")
+    aioclient_mock.get(RATE_API_URL, json={"rates": {"THB": 40.0}})
+    entry.add_to_hass(hass)
+    for sid, title, cur in (("acc_spar", "Sparkonto", "CHF"), ("acc_thb", "Daily", "THB")):
+        hass.config_entries.async_add_subentry(entry, ConfigSubentry(
+            subentry_id=sid, subentry_type="account", title=title, unique_id=None,
+            data=MappingProxyType({"bank_id": "bank_ubs", "currency": cur, "opening_balance": 5000.0}),
+        ))
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    m = entry.runtime_data
+
+    async def call(domain, service, data):
+        await hass.services.async_call(domain, service, data, blocking=True)
+        await hass.async_block_till_done()
+
+    pay, acc = "select.subbudget_confirm_payment", "select.subbudget_payment_account"
+
+    async def pick(name: str) -> None:
+        label = next(o for o in hass.states.get(pay).attributes["options"] if o.startswith(name))
+        await call("select", "select_option", {"entity_id": pay, "option": label})
+
+    # nothing chosen yet; the stored account is pre-selected with the payment
+    assert hass.states.get(acc).state == "–"
+    await pick("Miete")
+    assert hass.states.get(acc).state == "UBS · Privatkonto"
+    await call("select", "select_option", {"entity_id": acc, "option": "UBS · Sparkonto"})
+    # another payment starts with its own account again
+    await pick("Strom")
+    assert hass.states.get(acc).state == "UBS · Privatkonto"
+    await pick("Miete")
+    await call("select", "select_option", {"entity_id": acc, "option": "UBS · Sparkonto"})
+    await call("button", "press", {"entity_id": "button.subbudget_book_payment"})
+    assert m.balance("acc_spar") == 3500.0 and m.balance("acc_ubs") == 1000.0
+    assert m.subscriptions["sub_miete"].payment_source == "acc_ubs"
+    assert m.next_due("sub_miete").isoformat() == "2027-01-05"
+    assert hass.states.get(acc).state == "–"
+
+    # account in another currency: converted, the bill amount still counts for average and month
+    await pick("Strom")
+    await call("number", "set_value", {"entity_id": "number.subbudget_booking_amount", "value": 90})
+    await call("select", "select_option", {"entity_id": acc, "option": "UBS · Daily"})
+    before = m.month_overview("CHF")["fixed_paid"]
+    await call("button", "press", {"entity_id": "button.subbudget_book_payment"})
+    tx = m.transactions[-1]
+    assert (tx.amount, tx.currency, tx.original_amount, tx.original_currency) == (3600.0, "THB", 90.0, "CHF")
+    assert m.balance("acc_thb") == 1400.0
+    assert m.month_overview("CHF")["fixed_paid"] == before + 90
+    freezer.move_to("2027-01-03 08:00:00+00:00")
+    m._refresh_variable()
+    assert m.subscriptions["sub_strom"].amount == 90.0
+
+    # same through the action, by card name; without source the stored account is used
+    await call(DOMAIN, "mark_paid", {"subscription": "Miete", "source": "Visa"})
+    await call(DOMAIN, "mark_paid", {"subscription": "Miete"})
+    rent = [t for t in m.transactions if t.subscription_id == "sub_miete"]
+    assert [(t.account_id, t.card_id) for t in rent] == [
+        ("acc_spar", None), ("acc_ubs", "card_visa"), ("acc_ubs", None)
+    ]
+
+    # no exchange rate: refused, and nothing is ticked off
+    due, count = m.next_due("sub_miete"), len(m.transactions)
+    with patch.object(type(m), "rate", None), pytest.raises(ServiceValidationError):
+        await call(DOMAIN, "mark_paid", {"subscription": "Miete", "source": "Daily"})
+    assert m.next_due("sub_miete") == due and len(m.transactions) == count

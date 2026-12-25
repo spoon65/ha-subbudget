@@ -199,11 +199,14 @@ class SubBudgetManager:
             current = sub.period_key(today)
             periods: dict[tuple[int, int], float] = {}
             for t in self.transactions:
-                if t.subscription_id != sid or t.currency != sub.currency or t.estimated:
+                if t.subscription_id != sid or t.estimated:
+                    continue
+                # paid from an account in another currency: the bill's own amount counts
+                if (paid := t.amount_in(sub.currency)) is None:
                     continue
                 key = sub.period_key(t.date)
                 if key < current:
-                    periods[key] = periods.get(key, 0.0) + t.amount
+                    periods[key] = periods.get(key, 0.0) + paid
             recent = [periods[k] for k in sorted(periods, reverse=True)[:VARIABLE_AVERAGE_OF]]
             self._known_real[sid] = bool(recent)
             amount = round(sum(recent) / len(recent), 2) if recent else base
@@ -347,7 +350,12 @@ class SubBudgetManager:
         return changed
 
     async def async_mark_paid(
-        self, sid: str, book: bool = True, amount: float | None = None, day: date | None = None
+        self,
+        sid: str,
+        book: bool = True,
+        amount: float | None = None,
+        day: date | None = None,
+        source: str | None = None,
     ) -> None:
         """Settle the current due date.
 
@@ -356,48 +364,79 @@ class SubBudgetManager:
           payee); without one, book the estimate so the account still goes
           down (correct it later under "Buchung bearbeiten").
         - otherwise book the fixed amount; ``book=False`` only advances.
+
+        ``source`` books this one payment on another account or card; the
+        account stored with the entry stays as it is.
         """
         sub = self.subscriptions[sid]
+        if source and self._needs_rate(sub, source):
+            # check before anything is ticked off
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="no_rate")
         due = self.next_due(sid)
         prev = self._state[sid].get("last_paid")
         self._state[sid]["last_paid"] = self.today().isoformat()
         self._state[sid]["next_due"] = sub.next_after(due).isoformat()
         if amount is not None:
-            self._book_subscription(sub, day or self.today(), amount)
+            self._book_subscription(sub, day or self.today(), amount, source=source)
         elif sub.is_variable:
             after = date.fromisoformat(prev) if prev else None
             if not self._link_recent(sub, due, after) and book:
                 self._refresh_variable()  # book the current Ø of real payments if known
                 sub = self.subscriptions[sid]
-                self._book_subscription(sub, self.today(), estimated=True)
+                self._book_subscription(sub, self.today(), estimated=True, source=source)
                 self.note_saved(
                     f"{sub.name}: Schätzung {fmt_money(sub.amount)} {sub.currency} gebucht,"
                     " echten Betrag unter «Buchung bearbeiten» korrigieren"
                 )
         elif book:
-            self._book_subscription(sub, self.today())
+            self._book_subscription(sub, self.today(), source=source)
         self._refresh_variable()
         persistent_notification.async_dismiss(self.hass, f"{DOMAIN}_{sid}")
         await self._async_save()
         self.signal()
 
+    def _needs_rate(self, sub: Subscription, source: str) -> bool:
+        """True if ``source`` has another currency than the entry and no rate is known."""
+        cur = self.source_currency(source)
+        return cur is not None and self.convert(1, sub.currency, cur) is None
+
     def _book_subscription(
-        self, sub: Subscription, day: date, amount: float | None = None, estimated: bool = False
+        self,
+        sub: Subscription,
+        day: date,
+        amount: float | None = None,
+        estimated: bool = False,
+        source: str | None = None,
     ) -> None:
-        """Record a booking for one paid occurrence of a subscription."""
-        account_id, card_id = self.resolve_source(sub.payment_source)
+        """Record a booking for one paid occurrence of a subscription.
+
+        ``source`` overrides the stored account/card. If its currency differs,
+        the amount is converted and the original amount is kept.
+        """
+        account_id, card_id = self.resolve_source(source or sub.payment_source)
+        amount = round(amount, 2) if amount is not None else sub.amount
+        currency = sub.currency
+        original_amount = original_currency = None
+        if source and (acc_cur := self.source_currency(source)) and acc_cur != currency:
+            converted = self.convert(amount, currency, acc_cur)
+            if converted is None:
+                raise ServiceValidationError(translation_domain=DOMAIN, translation_key="no_rate")
+            original_amount, original_currency = amount, currency
+            amount, currency = round(converted, 2), acc_cur
         self.transactions.append(
             Transaction(
                 id=ulid_now(),
                 date=day,
-                amount=round(amount, 2) if amount is not None else sub.amount,
-                currency=sub.currency,
+                amount=amount,
+                currency=currency,
                 entry_type=sub.entry_type,
                 account_id=account_id,
                 card_id=card_id,
                 category=sub.category,
                 description=sub.name,
                 subscription_id=sub.subentry_id,
+                original_amount=original_amount,
+                original_currency=original_currency,
                 estimated=estimated,
             )
         )
@@ -1269,8 +1308,9 @@ class SubBudgetManager:
             # Estimated entry: real linked bookings this month (one bill or
             # many purchases) replace the estimate once they exist.
             real = [
-                t.amount for t in self.transactions
+                paid for t in self.transactions
                 if t.subscription_id == sub.subentry_id and start <= t.date <= end
+                and (paid := t.amount_in(currency)) is not None
             ]
             # The running month plans at least the estimate/average, also when
             # ticked off early (food is ticked on the 1st and filled all month).
@@ -1853,7 +1893,7 @@ class SubBudgetManager:
     def select_pay(self, label: str) -> None:
         """Pick an open payment: the amount field gets the expected amount to check and correct."""
         sid = self.pay_choices().get(label, "")
-        for key in ("amount", "date", "edit"):
+        for key in ("amount", "date", "edit", "pay_source"):
             self.draft.pop(key, None)
         self.draft["pay"] = sid or None
         if sid:
@@ -1861,8 +1901,18 @@ class SubBudgetManager:
             self.draft["date"] = self.today()
         self.signal()
 
+    def draft_pay_source(self) -> str | None:
+        """Account/card for the chosen payment: picked in the form, else the one stored with the entry."""
+        sub = self.subscriptions.get(self.draft.get("pay") or "")
+        if sub is None:
+            return None
+        for source in (self.draft.get("pay_source"), sub.payment_source):
+            if source in self.accounts or source in self.cards:
+                return source
+        return None
+
     async def async_submit_payment(self) -> None:
-        """Tick off the chosen payment and book the amount from the form (as corrected)."""
+        """Tick off the chosen payment and book amount and account from the form (as corrected)."""
         sid = self.draft.get("pay")
         if not sid or sid not in self.subscriptions:
             raise ServiceValidationError("Bitte zuerst eine offene Zahlung auswählen.")
@@ -1870,12 +1920,16 @@ class SubBudgetManager:
         amount = float(self.draft["amount"])
         day = self.draft.get("date") or self.today()
         sub = self.subscriptions[sid]
-        await self.async_mark_paid(sid, amount=amount, day=day)
-        for key in ("pay", "amount", "date"):
+        source = self.draft_pay_source()
+        # only a different account overrides the entry
+        await self.async_mark_paid(
+            sid, amount=amount, day=day, source=source if source != sub.payment_source else None
+        )
+        for key in ("pay", "amount", "date", "pay_source"):
             self.draft.pop(key, None)
         self.note_saved(
             f"Bezahlt: {sub.name}, {fmt_money(amount)} {sub.currency}"
-            f" ({self.source_label(sub.payment_source) or sub.currency}, {day:%d.%m.%Y})"
+            f" ({self.source_label(source) or sub.currency}, {day:%d.%m.%Y})"
         )
         self.signal()
 

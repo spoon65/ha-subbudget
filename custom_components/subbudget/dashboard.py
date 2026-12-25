@@ -75,10 +75,11 @@ def _pay_card(ids: Any) -> dict[str, Any] | None:
         [
             _row(ids.hub("select", "pay_entry"), "Offene Zahlung"),
             _row(ids.hub("number", "form_amount"), "Betrag (stimmt er?)"),
+            _row(ids.hub("select", "pay_source"), "Konto / Karte"),
             _row(ids.hub("date", "form_date"), "Bezahlt am"),
             _press(
                 ids.hub("button", "save_payment"), "Bezahlt buchen", "Buchen", "mdi:cash-check",
-                confirm="Stimmt der Betrag? Er wird so gebucht und die Zahlung abgehakt.",
+                confirm="Stimmen Betrag und Konto? Es wird so gebucht und die Zahlung abgehakt.",
             ),
         ],
     )

@@ -143,6 +143,8 @@ Die Zahlen stehen als Attribut `month_overview` am Sensor „Budget genutzt“ d
 
 ### Als bezahlt markieren ohne Buchung (ab v2.8)
 
+**Zahlung bestätigen** (Übersicht): offene Zahlung wählen, Betrag, Konto und Datum prüfen → **Buchen**. Ab v2.17.0 ist das Konto wählbar: vorausgewählt ist das hinterlegte, ein anderes gilt nur für diese eine Zahlung. Hat es eine andere Währung, rechnet der Kurs um. Als Aktion: `subbudget.mark_paid` mit `source: "UBS / Privatkonto"`.
+
 `subbudget.mark_paid` mit `book: false` setzt nur die Fälligkeit weiter, ohne Buchung. Praktisch, wenn der Kontostand die Zahlung schon enthält.
 
 ## 🔄 Ausführungsart: automatisch, manuell, variabel (ab v2.12)

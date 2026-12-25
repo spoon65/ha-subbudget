@@ -240,6 +240,12 @@ class Transaction:
     def signed(self) -> float:
         return self.amount if self.entry_type == TYPE_INCOME else -self.amount
 
+    def amount_in(self, currency: str) -> float | None:
+        """Amount as booked or as originally entered in ``currency``; None if it is in neither."""
+        if self.currency == currency:
+            return self.amount
+        return self.original_amount if self.original_currency == currency else None
+
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Transaction:
         return cls(

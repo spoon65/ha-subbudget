@@ -146,6 +146,7 @@ MARK_PAID_SCHEMA = vol.Schema(
         vol.Required(ATTR_SUBSCRIPTION): cv.string,
         vol.Optional("book", default=True): cv.boolean,
         vol.Optional(CONF_AMOUNT): vol.All(vol.Coerce(float), vol.Range(min=0)),
+        vol.Optional(ATTR_SOURCE): cv.string,
     }
 )
 GET_TRANSACTIONS_SCHEMA = vol.Schema(
@@ -246,10 +247,12 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
     async def mark_paid(call: ServiceCall) -> None:
         m = _manager(hass)
+        source = call.data.get(ATTR_SOURCE)
         await m.async_mark_paid(
             m.find_subscription(call.data[ATTR_SUBSCRIPTION]),
             book=call.data["book"],
             amount=call.data.get(CONF_AMOUNT),
+            source=m.find_source(source) if source else None,
         )
 
     async def export(call: ServiceCall) -> ServiceResponse:
