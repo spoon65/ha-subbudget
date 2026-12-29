@@ -95,6 +95,7 @@ def _edit_card(ids: Any, title: str, booking: bool = False) -> dict[str, Any] | 
             _row(ids.hub("select", "form_currency"), "Währung"),
             _row(ids.hub("text", "form_description"), "Beschreibung"),
             _row(ids.hub("date", "form_date"), "Datum"),
+            _row(ids.hub("switch", "form_special"), "⭐ Sonderausgabe (nicht im Monatsbudget)"),
         ]
         if booking
         else [
@@ -336,7 +337,7 @@ def _tx_table(entity_id: str, empty: str = "Keine Buchungen.") -> str:
         '<th align="left">Konto / Karte</th><th align="right">Betrag</th><th align="left"></th></tr>'
         "{% for t in txs | sort(attribute='date', reverse=true) %}"
         "<tr><td>{{ t.date[8:10] }}.{{ t.date[5:7] }}.{{ t.date[:4] }}</td>"
-        "<td>{{ mark.get(t.get('kind'), '') }}{{ t.get('text') or t.get('description') or t.category }}</td>"
+        "<td>{{ '⭐ ' if t.get('special') else mark.get(t.get('kind'), '') }}{{ t.get('text') or t.get('description') or t.category }}</td>"
         "<td>{{ t.get('via') or t.get('card') or t.get('account') or '–' }}</td>"
         '<td align="right">' + num.replace("@X", "t.signed_amount") + "</td><td>{{ t.currency }}</td></tr>{% endfor %}"
         "{% for cur in txs | map(attribute='currency') | unique | sort %}"
@@ -481,6 +482,7 @@ def build_dashboard(
             _row(ids.hub("select", "form_category"), "Kategorie"),
             _row(ids.hub("text", "form_description"), "Beschreibung"),
             _row(ids.hub("date", "form_date"), "Datum"),
+            _row(ids.hub("switch", "form_special"), "⭐ Sonderausgabe (nicht im Monatsbudget)"),
             _press(ids.hub("button", "save_booking"), "Buchung speichern", "Speichern"),
             *(
                 [
@@ -518,6 +520,7 @@ def build_dashboard(
         + _help("Hilfe zum Erfassen", [
             "**Buchung:** Konto, Betrag, Beschreibung, Datum → *Buchung speichern*. Danach steht oben, was gespeichert wurde, und das Formular leert sich.",
             "**Letzte Beschreibungen:** übernimmt Text, Kategorie, Art und Konto, damit dieselbe Firma immer gleich heißt.",
+            "**⭐ Sonderausgabe:** für Einmaliges wie Autokauf oder Renovation. Der Kontostand sinkt, das Monatsbudget bleibt unberührt.",
             "**Umbuchung:** Konto = Von-Konto, Betrag, *Nach Konto* → *Umbuchung buchen*. Zählt nicht ins Budget (↔️). Bei anderer Währung Gutschrift eintippen, sonst rechnet der Kurs.",
             "**Fixkosten-Posten:** Beschreibung = Name, Datum = erste Fälligkeit, dazu Intervall, Ausführung und Erinnerung → *Als Abo / Fixkosten speichern*.",
             "**Gesamtbudget:** rechnet sich aus den Fixkosten (jährliche durch 12). Eigene Zahl eintippen = fest, 0 = wieder automatisch.",
@@ -810,20 +813,23 @@ def _month_block(entity_id: str, currency: str) -> str:
         "{% if o %}### @F @C\n\n| | | |\n|:--|--:|:--|\n"
         "| 📌 Fixkosten bezahlt | {{ f(o.fixed_paid) }} / {{ f(o.fixed_planned) }} | "
         "{% if o.fixed_planned %}{{ bar(o.fixed_percent) }} {{ '%.0f' % o.fixed_percent }}%{% else %}keine diesen Monat{% endif %} |\n"
-        "| 🛒 Variabel ausgegeben | {{ f(o.variable) }} | |\n"
+        "| 🛒 Alltag ausgegeben | {{ f(o.variable) }}{% if o.budget %} / {{ f([o.everyday_budget, 0] | max) }}{% endif %} | "
+        "{% if o.everyday_percent is not none %}{{ bar(o.everyday_percent) }} {{ '%.0f' % o.everyday_percent }}%{% endif %} |\n"
         "{% if o.budget %}"
-        "| 🎯 Budget verplant{% if o.budget_auto %} (Ø Fixkosten){% endif %} | {{ f(o.fixed_planned + o.variable) }} / {{ f(o.budget) }} | "
+        "| 🎯 Monatsbudget (Fixkosten + Alltag){% if o.budget_auto %} (Ø Fixkosten){% endif %} | {{ f(o.fixed_planned + o.variable) }} / {{ f(o.budget) }} | "
         "{{ bar(o.used_percent) }} {{ '%.0f' % o.used_percent }}% "
         "{% if o.used_percent >= 100 %}🔴{% elif o.used_percent >= 85 %}🟡{% else %}🟢{% endif %} |\n"
         "{% if o.free >= 0 %}| **💚 Frei diesen Monat** | **{{ f(o.free) }}** | "
         "{{ f(o.free_per_day) }} pro Tag, noch {{ o.days_left }} Tage |\n"
         "{% else %}| **🔴 Über Budget** | **{{ f(-o.free) }}** | |\n{% endif %}"
         "{% else %}| 🎯 Budget | – | kein Monatsbudget gesetzt (Tab Budget & Erfassung) |\n{% endif %}"
-        "{% if o.categories %}\n| Kategorie (ohne Fixkosten) | Ausgegeben | Budget | |\n|:--|--:|--:|:--|\n"
+        "{% if o.categories %}\n| Alltag nach Kategorie | Ausgegeben | Budget | |\n|:--|--:|--:|:--|\n"
         "{% for c in o.categories %}| {{ c.label }} | {{ f(c.spent) }} | "
         "{{ f(c.budget) if c.budget else '–' }} | "
         "{% if c.budget %}{{ bar(c.percent) }} {{ '%.0f' % c.percent }}%"
         "{% if c.percent >= 100 %} 🔴{% endif %}{% endif %} |\n{% endfor %}{% endif %}"
+        "{% if o.special_items %}\n| ⭐ Sonderausgaben (nicht im Budget) | **{{ f(o.special) }}** |\n|:--|--:|\n"
+        "{% for s in o.special_items %}| {{ s.date[8:10] }}.{{ s.date[5:7] }}. {{ s.text }} | {{ f(s.amount) }} |\n{% endfor %}{% endif %}"
         "{% endif %}"
     )
     return body.replace("@E", entity_id).replace("@F", _flag(currency)).replace("@C", currency)

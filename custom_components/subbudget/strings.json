@@ -567,6 +567,11 @@
       "form_date": {
         "name": "Booking date"
       }
+    },
+    "switch": {
+      "form_special": {
+        "name": "One-off expense (not in budget)"
+      }
     }
   },
   "exceptions": {
@@ -634,6 +639,10 @@
         "currency": {
           "name": "Currency",
           "description": "If it differs from the account currency the amount is converted."
+        },
+        "special": {
+          "name": "One-off expense",
+          "description": "Lowers the balance but does not count towards the monthly budget (e.g. buying a car)."
         }
       }
     },
@@ -839,6 +848,19 @@
         },
         "description": {
           "name": "Description"
+        }
+      }
+    },
+    "mark_special": {
+      "name": "Mark one-off expense",
+      "description": "Takes an existing booking out of the monthly budget, or puts it back.",
+      "fields": {
+        "transaction_id": {
+          "name": "Booking id"
+        },
+        "special": {
+          "name": "One-off expense",
+          "description": "Off = counts towards the monthly budget again."
         }
       }
     }

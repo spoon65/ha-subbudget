@@ -248,14 +248,9 @@ class SubBudgetManager:
         """Does a booking text belong to this entry (name or payee)?"""
         return cls._match_score(sub, text) > 0
 
-    def _best_entry(self, tx: Transaction) -> Subscription | None:
-        """The estimated entry a manual booking pays, if any (best match wins).
-
-        All entries compete, so "Auto Versicherung 1 Gebühr" goes to the
-        automatic "Auto Versicherung 1" (and is therefore not linked) instead
-        of the estimated "Auto".
-        """
-        if tx.subscription_id or tx.transfer_id or tx.category in NON_BUDGET_CATEGORIES:
+    def _best_match(self, tx: Transaction) -> Subscription | None:
+        """The recurring entry whose name/payee fits a manual booking best, if any."""
+        if tx.subscription_id or tx.transfer_id or tx.special or tx.category in NON_BUDGET_CATEGORIES:
             return None
         best, best_score = None, 0.0
         for sub in self.subscriptions.values():
@@ -264,6 +259,16 @@ class SubBudgetManager:
             score = self._match_score(sub, tx.description)
             if score > best_score:
                 best, best_score = sub, score
+        return best
+
+    def _best_entry(self, tx: Transaction) -> Subscription | None:
+        """The estimated entry a manual booking pays, if any (best match wins).
+
+        All entries compete, so "Auto Versicherung 1 Gebühr" goes to the
+        automatic "Auto Versicherung 1" (and is therefore not linked) instead
+        of the estimated "Auto".
+        """
+        best = self._best_match(tx)
         return best if best and best.is_variable else None
 
     def _link_booking(self, tx: Transaction) -> Subscription | None:
@@ -644,6 +649,8 @@ class SubBudgetManager:
         info["kind"] = "adjustment" if t.category == "adjustment" else "transfer" if t.transfer_id else "booking"
         info["text"] = f"{text} ({info['original']})" if "original" in info else text
         info["via"] = info["card"] or info["account"] or "–"
+        if t.special:
+            info["special"] = True
         if t.subscription_id:
             info["subscription_id"] = t.subscription_id
         if t.transfer_id:
@@ -659,6 +666,7 @@ class SubBudgetManager:
         category: str = "other",
         description: str = "",
         currency: str | None = None,
+        special: bool = False,
     ) -> Transaction:
         """Book an expense/income on an account or card.
 
@@ -694,10 +702,41 @@ class SubBudgetManager:
             description=description,
             original_amount=original_amount,
             original_currency=original_currency,
+            special=special and entry_type == TYPE_EXPENSE and category not in NON_BUDGET_CATEGORIES,
         )
         self.transactions.append(tx)
         if self._link_booking(tx):
             self._refresh_variable()
+        await self._async_save()
+        self.signal()
+        return tx
+
+    def _set_special(self, tx: Transaction, special: bool) -> None:
+        """Flag/unflag a booking as one-off expense (nothing is saved here)."""
+        if special and not tx.special:
+            if tx.entry_type != TYPE_EXPENSE or tx.transfer_id or tx.category in NON_BUDGET_CATEGORIES:
+                raise ServiceValidationError("Nur Ausgaben können Sonderausgaben sein.")
+            sub = self.subscriptions.get(tx.subscription_id or "")
+            if sub and not sub.is_variable:
+                raise ServiceValidationError(
+                    f"„{tx.description}“ ist eine Fixkosten-Zahlung und kann keine Sonderausgabe sein."
+                )
+            # no longer (part of) the bill of an estimated entry
+            tx.subscription_id = None
+        tx.special = special
+
+    async def async_mark_special(self, transaction_id: str, special: bool = True) -> Transaction:
+        """Take an existing booking out of the monthly budget (or put it back)."""
+        tx = next((t for t in self.transactions if t.id == transaction_id), None)
+        if tx is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="unknown_transaction",
+                translation_placeholders={"value": transaction_id},
+            )
+        self._set_special(tx, special)
+        self._link_booking(tx)
+        self._refresh_variable()
         await self._async_save()
         self.signal()
         return tx
@@ -962,9 +1001,12 @@ class SubBudgetManager:
         self.signal()
 
     def spent(
-        self, currency: str, start: date, end: date, category: str | None = None
+        self, currency: str, start: date, end: date, category: str | None = None, special: bool = False
     ) -> float:
-        """Booked expenses in one currency (transfers and corrections excluded)."""
+        """Booked expenses in one currency (transfers and corrections excluded).
+
+        One-off expenses are not part of the budget; ``special=True`` sums only those.
+        """
         return round(
             sum(
                 t.amount
@@ -973,6 +1015,7 @@ class SubBudgetManager:
                 and t.entry_type == TYPE_EXPENSE
                 and start <= t.date <= end
                 and t.category not in NON_BUDGET_CATEGORIES
+                and t.special == special
                 and (category is None or t.category == category)
             ),
             2,
@@ -1006,6 +1049,7 @@ class SubBudgetManager:
             }
 
         status = line(self.budget(currency), None)
+        status["special"] = self.spent(currency, start, end, special=True)
         status["categories"] = {
             cat: line(value, cat) for cat, value in sorted(self.category_budgets(currency).items())
         }
@@ -1289,12 +1333,21 @@ class SubBudgetManager:
 
         Fixed costs are all recurring expenses due this month (planned vs.
         paid). Variable spending is every other booked expense (no transfers
-        or corrections). "free" is the monthly budget minus both.
+        or corrections). "free" is the monthly budget minus both. One-off
+        expenses ("special") are listed separately and never use the budget.
         """
         today = self.today()
         start = today.replace(day=1)
         end = (start + timedelta(days=32)).replace(day=1) - timedelta(days=1)
         fixed_planned = fixed_paid = 0.0
+        month = [
+            t for t in self.transactions
+            if t.currency == currency
+            and t.entry_type == TYPE_EXPENSE
+            and start <= t.date <= end
+            and t.category not in NON_BUDGET_CATEGORIES
+        ]
+        by_hand: set[str] = set()  # fixed costs booked by hand: already in fixed_planned
         for sub in self.subscriptions.values():
             if sub.is_income or sub.currency != currency:
                 continue
@@ -1304,6 +1357,13 @@ class SubBudgetManager:
             if not sub.is_variable:
                 fixed_planned += len(days) * sub.amount
                 fixed_paid += done * sub.amount
+                linked = sum(1 for t in month if t.subscription_id == sub.subentry_id)
+                same = [
+                    t.id for t in month
+                    if abs(t.amount - sub.amount) < 0.005
+                    and (best := self._best_match(t)) and best.subentry_id == sub.subentry_id
+                ]
+                by_hand.update(same[: max(len(days) - linked, 0)])
                 continue
             # Estimated entry: real linked bookings this month (one bill or
             # many purchases) replace the estimate once they exist.
@@ -1319,17 +1379,14 @@ class SubBudgetManager:
             fixed_planned += planned
             fixed_paid += spent if real else done * sub.amount
         variable: dict[str, float] = {}
-        for t in self.transactions:
-            if (
-                t.currency == currency
-                and t.entry_type == TYPE_EXPENSE
-                and start <= t.date <= end
-                and t.subscription_id is None
-                and t.category not in NON_BUDGET_CATEGORIES
-            ):
+        for t in month:
+            if t.subscription_id is None and not t.special and t.id not in by_hand:
                 variable[t.category] = variable.get(t.category, 0.0) + t.amount
         variable_total = sum(variable.values())
+        special = sorted((t for t in month if t.special), key=lambda t: (t.date, t.id), reverse=True)
         budget = self.budget(currency)
+        # what the budget leaves for everyday spending once the fixed costs are covered
+        everyday = round(budget - fixed_planned, 2) if budget else None
         days_left = (end - today).days + 1
         free = round(budget - fixed_planned - variable_total, 2) if budget else None
         cat_budgets = self.category_budgets(currency)
@@ -1357,6 +1414,17 @@ class SubBudgetManager:
             "fixed_open": round(fixed_planned - fixed_paid, 2),
             "fixed_percent": round(fixed_paid / fixed_planned * 100, 1) if fixed_planned else None,
             "variable": round(variable_total, 2),
+            "everyday_budget": everyday,
+            "everyday_percent": round(variable_total / everyday * 100, 1) if everyday and everyday > 0 else None,
+            "special": round(sum(t.amount for t in special), 2),
+            "special_items": [
+                {
+                    "date": t.date.isoformat(),
+                    "text": t.description or CATEGORY_LABELS_DE.get(t.category, t.category),
+                    "amount": t.amount,
+                }
+                for t in special
+            ],
             "used_percent": round((fixed_planned + variable_total) / budget * 100, 1) if budget else None,
             "free": free,
             "days_left": days_left,
@@ -1381,13 +1449,15 @@ class SubBudgetManager:
 
         txs = sorted(self.transactions, key=lambda t: (t.date, t.id))
         bookings = table(
-            ["Datum", "Text", "Kategorie", "Konto", "Karte", "Art", "Betrag", "Währung", "Original"],
+            ["Datum", "Text", "Kategorie", "Konto", "Karte", "Art", "Betrag", "Währung", "Original",
+             "Sonderausgabe"],
             [
                 [
                     info["date"], info["text"], CATEGORY_LABELS_DE.get(t.category, t.category),
                     info["account"] or "", info["card"] or "",
                     "Einnahme" if t.entry_type == TYPE_INCOME else "Ausgabe",
                     num(t.signed), t.currency, info.get("original", ""),
+                    "ja" if t.special else "",
                 ]
                 for t in txs
                 for info in [self.transaction_info(t)]
@@ -1673,12 +1743,13 @@ class SubBudgetManager:
             category=self.draft.get("category", "other"),
             description=self.draft.get("description", ""),
             currency=self.draft.get("currency"),
+            special=bool(self.draft.get("special")),
         )
-        for key in ("amount", "description", "date", "edit"):
+        for key in ("amount", "description", "date", "edit", "special"):
             self.draft.pop(key, None)
         info = self.transaction_info(tx)
         self.note_saved(
-            f"Buchung: {info['text']}, {fmt_money(tx.amount)} {tx.currency}"
+            f"{'⭐ Sonderausgabe' if tx.special else 'Buchung'}: {info['text']}, {fmt_money(tx.amount)} {tx.currency}"
             f" ({info['via']}, {tx.date.strftime('%d.%m.%Y')})"
         )
         return tx
@@ -1701,7 +1772,7 @@ class SubBudgetManager:
             )
         self._require_draft("amount")
         info = await self.async_settle_card(source, float(self.draft["amount"]), self.draft.get("date"))
-        for key in ("amount", "description", "date", "edit"):
+        for key in ("amount", "description", "date", "edit", "special"):
             self.draft.pop(key, None)
         cur = info["currency"]
         text = (
@@ -1750,7 +1821,7 @@ class SubBudgetManager:
             day=self.draft.get("date"),
             description=self.draft.get("description", ""),
         )
-        for key in ("amount", "received", "description", "date", "edit"):
+        for key in ("amount", "received", "description", "date", "edit", "special"):
             self.draft.pop(key, None)
         text = (
             f"Umbuchung {self.source_label(source)} → {self.source_label(target)}:"
@@ -1937,7 +2008,7 @@ class SubBudgetManager:
     EDIT_NEW = "– nichts gewählt –"
     _FORM_KEYS = (
         "description", "amount", "date", "entry_type", "category", "interval", "currency", "source", "reminder_days",
-        "mode",
+        "mode", "special",
     )
 
     def edit_choices(self, kind: str | None = None) -> dict[str, str]:
@@ -1959,7 +2030,7 @@ class SubBudgetManager:
         txs = [t for t in self.view_transactions() if t.category != "adjustment"]
         for t in sorted(txs, key=lambda t: (t.date, t.id), reverse=True)[:60]:
             text = t.description or CATEGORY_LABELS_DE.get(t.category, t.category)
-            label = f"📒 {t.date:%d.%m.} {text} · {fmt_money(t.amount)} {t.currency}"
+            label = f"{'⭐' if t.special else '📒'} {t.date:%d.%m.} {text} · {fmt_money(t.amount)} {t.currency}"
             while label in choices:
                 label += " "
             choices[label] = f"tx:{t.id}"
@@ -2007,7 +2078,7 @@ class SubBudgetManager:
                 description=tx.description,
                 amount=tx.original_amount if tx.original_currency else tx.amount,
                 currency=tx.original_currency, date=tx.date, entry_type=tx.entry_type,
-                category=tx.category, source=tx.card_id or tx.account_id,
+                category=tx.category, source=tx.card_id or tx.account_id, special=tx.special,
             )
         self.signal()
 
@@ -2025,6 +2096,9 @@ class SubBudgetManager:
             return
         if item.transfer_id:
             raise ServiceValidationError("Überweisungen kann man nur löschen und neu erfassen.")
+        special = bool(self.draft.get("special", item.special))
+        if self.draft.get("entry_type", item.entry_type) != TYPE_EXPENSE:
+            special = False
         source = self.draft_source() or item.card_id or item.account_id
         account_id, card_id = self.resolve_source(source)
         acc_cur = self.accounts[account_id].currency
@@ -2035,6 +2109,7 @@ class SubBudgetManager:
             if converted is None:
                 raise ServiceValidationError(translation_domain=DOMAIN, translation_key="no_rate")
             original_amount, original_currency, amount = amount, currency, converted
+        self._set_special(item, special)  # refuses fixed costs before anything is changed
         item.date = self.draft.get("date") or item.date
         item.amount = round(amount, 2)
         item.currency = acc_cur

@@ -567,6 +567,11 @@
       "form_date": {
         "name": "Buchung Datum"
       }
+    },
+    "switch": {
+      "form_special": {
+        "name": "Sonderausgabe (nicht im Budget)"
+      }
     }
   },
   "exceptions": {
@@ -634,6 +639,10 @@
         "currency": {
           "name": "Währung",
           "description": "Weicht sie von der Kontowährung ab, wird umgerechnet."
+        },
+        "special": {
+          "name": "Sonderausgabe",
+          "description": "Senkt den Kontostand, zählt aber nicht ins Monatsbudget (z. B. Autokauf)."
         }
       }
     },
@@ -839,6 +848,19 @@
         },
         "description": {
           "name": "Beschreibung"
+        }
+      }
+    },
+    "mark_special": {
+      "name": "Als Sonderausgabe markieren",
+      "description": "Nimmt eine bestehende Buchung aus dem Monatsbudget oder zählt sie wieder dazu.",
+      "fields": {
+        "transaction_id": {
+          "name": "Buchungs-ID"
+        },
+        "special": {
+          "name": "Sonderausgabe",
+          "description": "Aus = zählt wieder ins Monatsbudget."
         }
       }
     }

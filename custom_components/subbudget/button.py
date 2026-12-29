@@ -101,7 +101,7 @@ class FormButton(SubBudgetEntity, ButtonEntity):
             await m.async_test_notify()
         else:
             title, data = m.submit_subscription_data()
-            for key in ("amount", "description", "date", "edit"):
+            for key in ("amount", "description", "date", "edit", "special"):
                 m.draft.pop(key, None)
             first = date.fromisoformat(data[CONF_START_DATE]).strftime("%d.%m.%Y")
             m.note_saved(

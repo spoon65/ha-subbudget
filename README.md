@@ -129,8 +129,8 @@ data:
 Die Karte auf der Übersicht zeigt pro Währung, was diesen Monat Sache ist:
 
 - **Fixkosten bezahlt**: bezahlt von geplant (alle wiederkehrenden Ausgaben, die diesen Monat fällig sind)
-- **Variabel ausgegeben**: alle anderen Buchungen (ohne Überweisungen und Saldo-Korrekturen)
-- **Budget verplant** und **Frei diesen Monat**: Monatsbudget minus Fixkosten minus Variables, dazu der Betrag pro verbleibendem Tag
+- **Alltag ausgegeben**: alle anderen Buchungen (ohne Überweisungen, Saldo-Korrekturen und ⭐ Sonderausgaben), verglichen mit dem, was das Budget nach den Fixkosten übrig lässt
+- **Monatsbudget (Fixkosten + Alltag)** und **Frei diesen Monat**: Monatsbudget minus Fixkosten minus Alltag, dazu der Betrag pro verbleibendem Tag
 - Kategorien auf Deutsch, mit Balken gegen das Kategorie-Budget (nur variable Ausgaben)
 
 Die Zahlen stehen als Attribut `month_overview` am Sensor „Budget genutzt“ der Währung.
@@ -146,6 +146,15 @@ Die Zahlen stehen als Attribut `month_overview` am Sensor „Budget genutzt“ d
 **Zahlung bestätigen** (Übersicht): offene Zahlung wählen, Betrag, Konto und Datum prüfen → **Buchen**. Ab v2.17.0 ist das Konto wählbar: vorausgewählt ist das hinterlegte, ein anderes gilt nur für diese eine Zahlung. Hat es eine andere Währung, rechnet der Kurs um. Als Aktion: `subbudget.mark_paid` mit `source: "UBS / Privatkonto"`.
 
 `subbudget.mark_paid` mit `book: false` setzt nur die Fälligkeit weiter, ohne Buchung. Praktisch, wenn der Kontostand die Zahlung schon enthält.
+
+## ⭐ Sonderausgaben getrennt vom Monatsbudget (ab v2.18)
+
+Autokauf, Renovation, neue Waschmaschine: Einmalige Ausgaben sollen das Monatsbudget nicht rot färben. Mit dem Schalter **⭐ Sonderausgabe** (unter „Neu erfassen“) sinkt der Kontostand wie immer, die Buchung zählt aber nicht in Budget-Prozent, Ampel und Kategorie-Budgets.
+
+- **Nachträglich:** „Buchung ändern / löschen“ → Buchung wählen → Schalter umlegen → Speichern. Als Aktion: `subbudget.mark_special` mit `transaction_id` (und `special: false` zum Zurücknehmen), beim Erfassen `subbudget.add_transaction` mit `special: true`.
+- **„Monat im Griff“** zeigt getrennt: 📌 Fixkosten (bezahlt / geplant), 🛒 Alltag (ausgegeben / was das Budget nach den Fixkosten übrig lässt), 🎯 Monatsbudget (Fixkosten + Alltag) und darunter die ⭐ Sonderausgaben mit Summe.
+- Zahlungen von automatischen oder manuellen Fixkosten können keine Sonderausgabe sein.
+- **Keine Doppelzählung mehr:** Eine Fixkosten-Zahlung, die von Hand gebucht wurde (gleicher Name oder Empfänger, gleicher Betrag, gleicher Monat), zählt in „Monat im Griff“ nur noch als Fixkosten und nicht zusätzlich als Alltag.
 
 ## 🔄 Ausführungsart: automatisch, manuell, variabel (ab v2.12)
 

@@ -337,7 +337,7 @@ class BudgetUsedSensor(SubBudgetEntity, SensorEntity):
 
     @property
     def native_value(self) -> float | None:
-        # Same figure as "Budget verplant" in "Monat im Griff":
+        # Same figure as "Monatsbudget" in "Monat im Griff":
         # fixed costs due this month + variable spending, against the budget.
         return self.manager.budget_used_percent(self._filter, self._currency)
 

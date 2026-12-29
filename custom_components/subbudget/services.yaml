@@ -39,6 +39,20 @@ add_transaction:
       selector:
         select:
           options: [CHF, THB]
+    special:
+      default: false
+      selector:
+        boolean:
+mark_special:
+  fields:
+    transaction_id:
+      required: true
+      selector:
+        text:
+    special:
+      default: true
+      selector:
+        boolean:
 delete_transaction:
   fields:
     transaction_id:

@@ -25,6 +25,7 @@ PLATFORMS = [
     Platform.NUMBER,
     Platform.TODO,
     Platform.SELECT,
+    Platform.SWITCH,
     Platform.TEXT,
     Platform.DATE,
 ]
