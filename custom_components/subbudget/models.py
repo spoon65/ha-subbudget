@@ -235,10 +235,18 @@ class Transaction:
     original_currency: str | None = None
     # booked from the estimate of a variable bill; replaced by the real booking
     estimated: bool = False
+    # one-off expense (car, renovation …): moves the balance, stays out of the monthly budget
+    special: bool = False
 
     @property
     def signed(self) -> float:
         return self.amount if self.entry_type == TYPE_INCOME else -self.amount
+
+    def amount_in(self, currency: str) -> float | None:
+        """Amount as booked or as originally entered in ``currency``; None if it is in neither."""
+        if self.currency == currency:
+            return self.amount
+        return self.original_amount if self.original_currency == currency else None
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Transaction:
@@ -257,6 +265,7 @@ class Transaction:
             original_amount=data.get("original_amount"),
             original_currency=data.get("original_currency"),
             estimated=bool(data.get("estimated", False)),
+            special=bool(data.get("special", False)),
         )
 
     def as_dict(self) -> dict[str, Any]:
@@ -275,4 +284,5 @@ class Transaction:
             "original_amount": self.original_amount,
             "original_currency": self.original_currency,
             "estimated": self.estimated,
+            "special": self.special,
         }

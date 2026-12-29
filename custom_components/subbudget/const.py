@@ -179,6 +179,7 @@ STORAGE_VERSION: Final = 1
 # Services
 SERVICE_ADD_TRANSACTION: Final = "add_transaction"
 SERVICE_DELETE_TRANSACTION: Final = "delete_transaction"
+SERVICE_MARK_SPECIAL: Final = "mark_special"
 SERVICE_ADD_TRANSFER: Final = "add_transfer"
 SERVICE_SET_BALANCE: Final = "set_balance"
 SERVICE_SETTLE_CARD: Final = "settle_card"

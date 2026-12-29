@@ -553,6 +553,9 @@
       },
       "pay_entry": {
         "name": "Confirm payment"
+      },
+      "pay_source": {
+        "name": "Payment account"
       }
     },
     "text": {
@@ -563,6 +566,11 @@
     "date": {
       "form_date": {
         "name": "Booking date"
+      }
+    },
+    "switch": {
+      "form_special": {
+        "name": "One-off expense (not in budget)"
       }
     }
   },
@@ -631,6 +639,10 @@
         "currency": {
           "name": "Currency",
           "description": "If it differs from the account currency the amount is converted."
+        },
+        "special": {
+          "name": "One-off expense",
+          "description": "Lowers the balance but does not count towards the monthly budget (e.g. buying a car)."
         }
       }
     },
@@ -759,6 +771,10 @@
         "amount": {
           "name": "Actual amount",
           "description": "Books exactly this amount (e.g. the real power bill). Without an amount a variable bill is only marked done."
+        },
+        "source": {
+          "name": "Account or card",
+          "description": "Only for this payment: account or card it was really paid from (id, name or balance sensor). Default: the one stored with the entry."
         }
       }
     },
@@ -832,6 +848,19 @@
         },
         "description": {
           "name": "Description"
+        }
+      }
+    },
+    "mark_special": {
+      "name": "Mark one-off expense",
+      "description": "Takes an existing booking out of the monthly budget, or puts it back.",
+      "fields": {
+        "transaction_id": {
+          "name": "Booking id"
+        },
+        "special": {
+          "name": "One-off expense",
+          "description": "Off = counts towards the monthly budget again."
         }
       }
     }

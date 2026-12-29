@@ -46,6 +46,7 @@ from .const import (
     SERVICE_GET_DASHBOARD,
     SERVICE_GET_TRANSACTIONS,
     SERVICE_MARK_PAID,
+    SERVICE_MARK_SPECIAL,
     SERVICE_SET_BALANCE,
     SERVICE_SETTLE_CARD,
     SERVICE_SET_BUDGET,
@@ -60,6 +61,7 @@ ATTR_SOURCE = "source"
 ATTR_DATE = "date"
 ATTR_DESCRIPTION = "description"
 ATTR_TRANSACTION_ID = "transaction_id"
+ATTR_SPECIAL = "special"
 ATTR_FROM = "from_account"
 ATTR_TO = "to_account"
 ATTR_RECEIVED = "amount_received"
@@ -83,6 +85,13 @@ ADD_TRANSACTION_SCHEMA = vol.Schema(
         vol.Optional(ATTR_DESCRIPTION, default=""): cv.string,
         vol.Optional(ATTR_DATE): cv.date,
         vol.Optional(CONF_CURRENCY): vol.In(CURRENCIES),
+        vol.Optional(ATTR_SPECIAL, default=False): cv.boolean,
+    }
+)
+MARK_SPECIAL_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_TRANSACTION_ID): cv.string,
+        vol.Optional(ATTR_SPECIAL, default=True): cv.boolean,
     }
 )
 DELETE_TRANSACTION_SCHEMA = vol.Schema({vol.Required(ATTR_TRANSACTION_ID): cv.string})
@@ -146,6 +155,7 @@ MARK_PAID_SCHEMA = vol.Schema(
         vol.Required(ATTR_SUBSCRIPTION): cv.string,
         vol.Optional("book", default=True): cv.boolean,
         vol.Optional(CONF_AMOUNT): vol.All(vol.Coerce(float), vol.Range(min=0)),
+        vol.Optional(ATTR_SOURCE): cv.string,
     }
 )
 GET_TRANSACTIONS_SCHEMA = vol.Schema(
@@ -185,12 +195,18 @@ def async_setup_services(hass: HomeAssistant) -> None:
             category=d[CONF_CATEGORY],
             description=d[ATTR_DESCRIPTION],
             currency=d.get(CONF_CURRENCY),
+            special=d[ATTR_SPECIAL],
         )
         return {"transaction": m.transaction_info(tx)}
 
     async def delete_transaction(call: ServiceCall) -> ServiceResponse:
         removed = await _manager(hass).async_delete_transaction(call.data[ATTR_TRANSACTION_ID])
         return {"removed": removed}
+
+    async def mark_special(call: ServiceCall) -> ServiceResponse:
+        m = _manager(hass)
+        tx = await m.async_mark_special(call.data[ATTR_TRANSACTION_ID], call.data[ATTR_SPECIAL])
+        return {"transaction": m.transaction_info(tx)}
 
     async def add_transfer(call: ServiceCall) -> ServiceResponse:
         m = _manager(hass)
@@ -246,10 +262,12 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
     async def mark_paid(call: ServiceCall) -> None:
         m = _manager(hass)
+        source = call.data.get(ATTR_SOURCE)
         await m.async_mark_paid(
             m.find_subscription(call.data[ATTR_SUBSCRIPTION]),
             book=call.data["book"],
             amount=call.data.get(CONF_AMOUNT),
+            source=m.find_source(source) if source else None,
         )
 
     async def export(call: ServiceCall) -> ServiceResponse:
@@ -292,6 +310,10 @@ def async_setup_services(hass: HomeAssistant) -> None:
     )
     hass.services.async_register(
         DOMAIN, SERVICE_DELETE_TRANSACTION, delete_transaction, DELETE_TRANSACTION_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_MARK_SPECIAL, mark_special, MARK_SPECIAL_SCHEMA,
         supports_response=SupportsResponse.OPTIONAL,
     )
     hass.services.async_register(

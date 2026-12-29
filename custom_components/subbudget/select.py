@@ -71,6 +71,7 @@ async def async_setup_entry(
             EditSelect(m, "edit_target", "sub"),
             EditSelect(m, "edit_booking", "tx"),
             PaySelect(m),
+            PaySourceSelect(m),
         ]
     )
 
@@ -314,3 +315,30 @@ class PaySelect(SubBudgetEntity, SelectEntity):
 
     async def async_select_option(self, option: str) -> None:
         self.manager.select_pay(option)
+
+
+class PaySourceSelect(SubBudgetEntity, SelectEntity):
+    """Account or card for the payment to confirm (pre-set: the one stored with the entry)."""
+
+    _attr_icon = "mdi:bank-transfer-out"
+
+    def __init__(self, manager: SubBudgetManager) -> None:
+        super().__init__(manager, "pay_source")
+
+    def _labels(self) -> dict[str, str]:
+        m = self.manager
+        return {sid: m.source_label(sid) or sid for sid in [*m.accounts, *m.cards]}
+
+    @property
+    def options(self) -> list[str]:
+        return ["–", *self._labels().values()]
+
+    @property
+    def current_option(self) -> str:
+        return self._labels().get(self.manager.draft_pay_source() or "", "–")
+
+    async def async_select_option(self, option: str) -> None:
+        # "–" goes back to the account stored with the entry
+        self.manager.set_draft(
+            "pay_source", next((sid for sid, label in self._labels().items() if label == option), None)
+        )

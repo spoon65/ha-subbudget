@@ -519,7 +519,7 @@ async def test_month_overview_and_export(
     assert "Frei diesen Monat** | **14'500.00**" in out, out
     assert "Lebensmittel & Haushalt" in out and "▓▓▓▓▓▓░░░░ 60%" in out
     assert "kein Monatsbudget gesetzt" not in out  # CHF follows the plan
-    assert "Budget verplant (Ø Fixkosten)" in out
+    assert "Monatsbudget (Fixkosten + Alltag) (Ø Fixkosten)" in out
     # help texts are collapsed (one line) instead of taking dashboard space
     dumped = json.dumps(dash, ensure_ascii=False)
     assert dumped.count("<details><summary>ℹ️") >= 3

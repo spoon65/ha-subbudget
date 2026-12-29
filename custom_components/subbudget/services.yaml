@@ -39,6 +39,20 @@ add_transaction:
       selector:
         select:
           options: [CHF, THB]
+    special:
+      default: false
+      selector:
+        boolean:
+mark_special:
+  fields:
+    transaction_id:
+      required: true
+      selector:
+        text:
+    special:
+      default: true
+      selector:
+        boolean:
 delete_transaction:
   fields:
     transaction_id:
@@ -218,6 +232,13 @@ mark_paid:
           min: 0
           step: 0.01
           mode: box
+    source:
+      selector:
+        entity:
+          filter:
+            - integration: subbudget
+              domain: sensor
+              device_class: monetary
 get_transactions:
   fields:
     start:
