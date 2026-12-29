@@ -250,7 +250,7 @@ class SubBudgetManager:
 
     def _best_match(self, tx: Transaction) -> Subscription | None:
         """The recurring entry whose name/payee fits a manual booking best, if any."""
-        if tx.subscription_id or tx.transfer_id or tx.special or tx.category in NON_BUDGET_CATEGORIES:
+        if tx.subscription_id in self.subscriptions or tx.transfer_id or tx.special or tx.category in NON_BUDGET_CATEGORIES:
             return None
         best, best_score = None, 0.0
         for sub in self.subscriptions.values():
@@ -1380,7 +1380,8 @@ class SubBudgetManager:
             fixed_paid += spent if real else done * sub.amount
         variable: dict[str, float] = {}
         for t in month:
-            if t.subscription_id is None and not t.special and t.id not in by_hand:
+            # payments of an entry deleted since then are normal spending
+            if t.subscription_id not in self.subscriptions and not t.special and t.id not in by_hand:
                 variable[t.category] = variable.get(t.category, 0.0) + t.amount
         variable_total = sum(variable.values())
         special = sorted((t for t in month if t.special), key=lambda t: (t.date, t.id), reverse=True)

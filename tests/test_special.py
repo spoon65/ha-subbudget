@@ -147,3 +147,13 @@ async def test_hand_booked_fixed_cost_counts_once(hass: HomeAssistant, aioclient
     await _book(hass, 4815, "Fern", category="food")
     await _book(hass, 70000, "Fern Account", category="food")
     assert _month(hass)["variable"] == 74815.0
+
+
+async def test_deleted_entry_keeps_its_bookings_in_budget(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory):
+    entry = await _setup(hass, aioclient_mock, freezer)
+    await _call(hass, DOMAIN, "mark_paid", {"subscription": "Fern Account"})
+    assert (_month(hass)["fixed_planned"], _month(hass)["variable"]) == (71000.0, 0)
+    hass.config_entries.async_remove_subentry(entry, "fern")
+    await hass.async_block_till_done()
+    ov = _month(hass)
+    assert (ov["fixed_planned"], ov["variable"], ov["used_percent"]) == (1000.0, 70000.0, 71.0)
